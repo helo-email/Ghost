@@ -347,22 +347,7 @@
   {
     "rule": "service-dependencies",
     "from": "ghost/core/server/services/email-suppression-list/service.js",
-    "to": "ghost/core/server/lib/mailgun/mailgun-client.js"
-  },
-  {
-    "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/service.js",
     "to": "ghost/core/server/models/index.js"
-  },
-  {
-    "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/service.js",
-    "to": "ghost/core/shared/config/index.ts"
-  },
-  {
-    "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/service.js",
-    "to": "ghost/core/shared/settings-cache/index.js"
   },
   {
     "rule": "service-dependencies",

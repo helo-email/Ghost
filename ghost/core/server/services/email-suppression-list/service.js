@@ -1,15 +1,12 @@
 const models = require('../../models');
-const configService = require('../../../shared/config');
-const settingsCache = require('../../../shared/settings-cache');
-const MailgunClient = require('../../lib/mailgun/mailgun-client');
 const MailgunEmailSuppressionList = require('./mailgun-email-suppression-list');
 
-const mailgunClient = new MailgunClient({
-  config: configService,
-  settings: settingsCache,
-});
-
-module.exports = new MailgunEmailSuppressionList({
-  Suppression: models.Suppression,
-  apiClient: mailgunClient,
-});
+/**
+ * @param {() => import('../../lib/email-providers/suppressions').SuppressionGateway} getSuppressionGateway
+ */
+module.exports = function createEmailSuppressionList(getSuppressionGateway) {
+  return new MailgunEmailSuppressionList({
+    Suppression: models.Suppression,
+    getSuppressionGateway,
+  });
+};

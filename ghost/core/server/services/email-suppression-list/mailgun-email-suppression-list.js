@@ -26,12 +26,7 @@ function isUndeliverableAddress({ code, enhancedCode, message }) {
   return !!status && (status.startsWith('5.1.') || status === '5.2.1');
 }
 
-/**
- * @typedef {object} IMailgunAPIClient
- * @prop {(email: string) => Promise<any>} removeBounce
- * @prop {(email: string) => Promise<any>} removeComplaint
- * @prop {(email: string) => Promise<any>} removeUnsubscribe
- */
+/** @import {SuppressionGateway} from '../../lib/email-providers/suppressions' */
 
 /**
  * @implements {IEmailSuppressionList}
@@ -40,18 +35,23 @@ class MailgunEmailSuppressionList {
   /**
    * @param {object} deps
    * @param {import('bookshelf').Model} deps.Suppression
-   * @param {IMailgunAPIClient} deps.apiClient
+   * @param {() => SuppressionGateway} deps.getSuppressionGateway The email provider's suppression list
    */
   constructor(deps) {
     this.Suppression = deps.Suppression;
-    this.apiClient = deps.apiClient;
+    this.getSuppressionGateway = deps.getSuppressionGateway;
   }
 
+  /**
+   * Removes the address from the provider's lists, then from Ghost's own. A provider-side removal
+   * that fails is logged by the provider and doesn't stop Ghost's own record being removed.
+   */
   async removeEmail(email) {
     try {
-      await this.apiClient.removeBounce(email);
-      await this.apiClient.removeComplaint(email);
-      await this.apiClient.removeUnsubscribe(email);
+      const gateway = this.getSuppressionGateway();
+      await gateway.remove(email, 'bounce');
+      await gateway.remove(email, 'complaint');
+      await gateway.remove(email, 'unsubscribe');
     } catch (err) {
       logging.error(err);
       return false;
@@ -73,7 +73,7 @@ class MailgunEmailSuppressionList {
 
   async removeUnsubscribe(email) {
     try {
-      await this.apiClient.removeUnsubscribe(email);
+      await this.getSuppressionGateway().remove(email, 'unsubscribe');
     } catch (err) {
       logging.error(err);
       return false;
@@ -82,7 +82,7 @@ class MailgunEmailSuppressionList {
 
   async removeComplaint(email) {
     try {
-      await this.apiClient.removeComplaint(email);
+      await this.getSuppressionGateway().remove(email, 'complaint');
     } catch (err) {
       logging.error(err);
       return false;

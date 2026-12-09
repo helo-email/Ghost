@@ -5,10 +5,9 @@ const ROOT_PATH = require.resolve('../../../../../core/server/services/email-sup
 const SERVICE_PATH =
   require.resolve('../../../../../core/server/services/email-suppression-list/service');
 const DomainEvents = require(require.resolve('@tryghost/domain-events', { paths: [ROOT_PATH] }));
-const config = require('../../../../../core/shared/config');
-const settingsCache = require('../../../../../core/shared/settings-cache');
 const models = require('../../../../../core/server/models');
-const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-client');
+const config = require('../../../../../core/shared/config');
+const emailProvider = require('../../../../../core/server/services/email-provider').default;
 const MailgunEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/mailgun-email-suppression-list');
 
 describe('Email suppression list service root', function () {
@@ -22,36 +21,15 @@ describe('Email suppression list service root', function () {
     sandbox.restore();
   });
 
-  it('exports the eager instance from service.js as the root', function () {
+  it('exports one retained instance that removes suppressions through the email provider', async function () {
     const root = require(ROOT_PATH);
+    await emailProvider.init({ config });
 
-    assert.equal(root, require(SERVICE_PATH));
     assert.ok(root instanceof MailgunEmailSuppressionList);
     assert.equal(root.Suppression, models.Suppression);
-    assert.ok(root.apiClient instanceof MailgunClient);
+    assert.equal(root.getSuppressionGateway(), emailProvider.service.suppressions);
     // Retained across requires: consumers capture this one object.
     assert.equal(require(ROOT_PATH), root);
-  });
-
-  it('reads the provider configuration from config and settings for each operation', function () {
-    const root = require(ROOT_PATH);
-    const getConfig = sandbox.stub(config, 'get').callThrough();
-    getConfig.withArgs('bulkEmail').returns(undefined);
-    const settings: Record<string, string | undefined> = {};
-    sandbox.stub(settingsCache, 'get').callsFake((key: unknown) => settings[key as string]);
-
-    assert.equal(root.apiClient.isConfigured(), false);
-
-    settings.mailgun_api_key = 'key';
-    settings.mailgun_domain = 'mg.example.com';
-    settings.mailgun_base_url = 'https://api.mailgun.net/v3';
-    assert.equal(root.apiClient.isConfigured(), true);
-
-    getConfig
-      .withArgs('bulkEmail')
-      .returns({ mailgun: { apiKey: 'k', domain: 'd', baseUrl: 'https://api.eu.mailgun.net/v3' } });
-    delete settings.mailgun_api_key;
-    assert.equal(root.apiClient.isConfigured(), true);
   });
 
   describe('a freshly evaluated root', function () {
@@ -81,16 +59,28 @@ describe('Email suppression list service root', function () {
       sinon.assert.notCalled(subscribe);
     });
 
-    it('serves reads and removals before init through the injected model and client', async function () {
+    it('can be required before the email provider is initialized', function () {
+      let reads = 0;
+      sandbox.stub(emailProvider, 'service').get(() => {
+        reads += 1;
+        throw new Error('Email provider is not initialized');
+      });
+
+      const root = require(ROOT_PATH);
+
+      assert.ok(root instanceof MailgunEmailSuppressionList);
+      assert.equal(reads, 0);
+    });
+
+    it('serves reads and removals before its own init through the model and the provider', async function () {
+      await emailProvider.init({ config });
       const root = require(ROOT_PATH);
       const created = new Date('2020-01-01T00:00:00Z');
       const findOne = sandbox
         .stub(models.Suppression, 'findOne')
         .resolves({ get: (key: string) => ({ reason: 'spam', created_at: created })[key] });
       const destroy = sandbox.stub(models.Suppression, 'destroy').resolves();
-      const removals = (['removeBounce', 'removeComplaint', 'removeUnsubscribe'] as const).map(
-        (method) => sandbox.stub(root.apiClient, method).resolves(true),
-      );
+      const remove = sandbox.stub(emailProvider.service.suppressions, 'remove').resolves('removed');
 
       const data = await root.getSuppressionData('a@example.com');
       assert.deepEqual(
@@ -100,9 +90,14 @@ describe('Email suppression list service root', function () {
       sinon.assert.calledOnceWithExactly(findOne, { email: 'a@example.com' });
 
       assert.equal(await root.removeEmail('a@example.com'), true);
-      for (const removal of removals) {
-        sinon.assert.calledOnceWithExactly(removal, 'a@example.com');
-      }
+      assert.deepEqual(
+        remove.getCalls().map(({ args }) => args),
+        [
+          ['a@example.com', 'bounce'],
+          ['a@example.com', 'complaint'],
+          ['a@example.com', 'unsubscribe'],
+        ],
+      );
       sinon.assert.calledOnce(destroy);
     });
   });

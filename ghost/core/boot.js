@@ -427,6 +427,9 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
   const { checkouts } = require('./server/services/stripe-checkout-config').default.service;
 
   // Initialize things that other services depend on first.
+  // The email suppression list removes suppressions through the ready email provider.
+  const emailProvider = require('./server/services/email-provider').default;
+  await emailProvider.init(site);
   const apiUrl = urlUtils.urlFor('api', { type: 'admin' }, true);
   const schedulerAdapter = withErrorCapture(site.adapterManager.getAdapter('scheduling'));
   schedulerAdapter.run();

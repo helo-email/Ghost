@@ -11,6 +11,9 @@ const DomainEvents = require(require.resolve('@tryghost/domain-events', { paths:
 const logging = require(require.resolve('@tryghost/logging', { paths: [SERVICE_DIR] }));
 const models = require('../../../../../core/server/models');
 const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-client');
+const {
+  createMailgunSuppressionGateway,
+} = require('../../../../../core/server/lib/email-providers/mailgun/mailgun-suppression-gateway');
 const MailgunEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/mailgun-email-suppression-list');
 // Required, not imported, so the test shares the event classes the service requires.
 const {
@@ -39,12 +42,13 @@ function createSuppressionModel() {
   };
 }
 
-function createApiClient() {
-  return {
-    removeBounce: sinon.stub().resolves(true),
-    removeComplaint: sinon.stub().resolves(true),
-    removeUnsubscribe: sinon.stub().resolves(true),
-  };
+function createGateway() {
+  return { remove: sinon.stub().resolves('removed') };
+}
+
+/** The reason each removal asked the gateway for, in order */
+function removedReasons(gateway: ReturnType<typeof createGateway>) {
+  return gateway.remove.getCalls().map(({ args: [email, reason] }) => `${email} ${reason}`);
 }
 
 const unsuppressed = { suppressed: false, info: null };
@@ -52,7 +56,7 @@ const unsuppressed = { suppressed: false, info: null };
 describe('MailgunEmailSuppressionList', function () {
   let sandbox: sinon.SinonSandbox;
   let Suppression: ReturnType<typeof createSuppressionModel>;
-  let apiClient: ReturnType<typeof createApiClient>;
+  let gateway: ReturnType<typeof createGateway>;
   let loggedError: sinon.SinonStub;
   let loggedInfo: sinon.SinonStub;
   let list: InstanceType<typeof MailgunEmailSuppressionList>;
@@ -60,10 +64,13 @@ describe('MailgunEmailSuppressionList', function () {
   beforeEach(function () {
     sandbox = sinon.createSandbox();
     Suppression = createSuppressionModel();
-    apiClient = createApiClient();
+    gateway = createGateway();
     loggedError = sandbox.stub(logging, 'error');
     loggedInfo = sandbox.stub(logging, 'info');
-    list = new MailgunEmailSuppressionList({ Suppression, apiClient });
+    list = new MailgunEmailSuppressionList({
+      Suppression,
+      getSuppressionGateway: () => gateway,
+    });
   });
 
   afterEach(function () {
@@ -211,52 +218,65 @@ describe('MailgunEmailSuppressionList', function () {
     it('removes the bounce, complaint and unsubscribe in order, then deletes the local row', async function () {
       assert.equal(await list.removeEmail('a@example.com'), true);
 
-      sinon.assert.calledOnceWithExactly(apiClient.removeBounce, 'a@example.com');
-      sinon.assert.calledOnceWithExactly(apiClient.removeComplaint, 'a@example.com');
-      sinon.assert.calledOnceWithExactly(apiClient.removeUnsubscribe, 'a@example.com');
+      assert.deepEqual(removedReasons(gateway), [
+        'a@example.com bounce',
+        'a@example.com complaint',
+        'a@example.com unsubscribe',
+      ]);
       sinon.assert.calledOnceWithExactly(Suppression.destroy, {
         destroyBy: { email: 'a@example.com' },
       });
-      sinon.assert.callOrder(
-        apiClient.removeBounce,
-        apiClient.removeComplaint,
-        apiClient.removeUnsubscribe,
-        Suppression.destroy,
-      );
+      sinon.assert.callOrder(gateway.remove, Suppression.destroy);
     });
 
     it('waits for each provider removal before starting the next', async function () {
-      const bounce = Promise.withResolvers<boolean>();
-      apiClient.removeBounce.returns(bounce.promise);
+      const bounce = Promise.withResolvers<string>();
+      gateway.remove.onFirstCall().returns(bounce.promise);
 
       const removal = list.removeEmail('a@example.com');
       // Drain runnable continuations while the bounce removal stays pending.
       await setImmediate();
-      sinon.assert.notCalled(apiClient.removeComplaint);
+      assert.deepEqual(removedReasons(gateway), ['a@example.com bounce']);
 
-      bounce.resolve(true);
+      bounce.resolve('removed');
       assert.equal(await removal, true);
-      sinon.assert.calledOnce(apiClient.removeComplaint);
+      assert.equal(gateway.remove.callCount, 3);
     });
 
     it('stops at the first throwing provider removal, keeps the local row and returns false', async function () {
       const failure = new Error('complaint removal failed');
-      apiClient.removeComplaint.rejects(failure);
+      gateway.remove.withArgs('a@example.com', 'complaint').rejects(failure);
 
       assert.equal(await list.removeEmail('a@example.com'), false);
 
-      sinon.assert.calledOnce(apiClient.removeBounce);
-      sinon.assert.notCalled(apiClient.removeUnsubscribe);
+      assert.deepEqual(removedReasons(gateway), [
+        'a@example.com bounce',
+        'a@example.com complaint',
+      ]);
       sinon.assert.notCalled(Suppression.destroy);
       sinon.assert.calledOnceWithExactly(loggedError, failure);
     });
 
-    it('ignores false provider results, deletes the local row and returns true', async function () {
-      // Pinned defect: the Mailgun client reports an unconfigured or failed removal
-      // by resolving false, which removeEmail does not check.
-      apiClient.removeBounce.resolves(false);
-      apiClient.removeComplaint.resolves(false);
-      apiClient.removeUnsubscribe.resolves(false);
+    it('logs and returns false, keeping the local row, while the email provider isn’t ready', async function () {
+      const notReady = new Error('Email provider is not initialized');
+      list = new MailgunEmailSuppressionList({
+        Suppression,
+        getSuppressionGateway: () => {
+          throw notReady;
+        },
+      });
+
+      assert.equal(await list.removeEmail('a@example.com'), false);
+
+      sinon.assert.notCalled(Suppression.destroy);
+      sinon.assert.calledOnceWithExactly(loggedError, notReady);
+    });
+
+    it('ignores failed provider results, deletes the local row and returns true', async function () {
+      // Pinned defect: a provider reports an unconfigured, failed or refused removal
+      // as its result, which removeEmail does not check.
+      gateway.remove.resolves('failed');
+      gateway.remove.withArgs('a@example.com', 'complaint').resolves('not-permitted');
 
       assert.equal(await list.removeEmail('a@example.com'), true);
 
@@ -269,24 +289,27 @@ describe('MailgunEmailSuppressionList', function () {
 
       assert.equal(await list.removeEmail('a@example.com'), false);
 
-      sinon.assert.calledOnce(apiClient.removeUnsubscribe);
+      assert.equal(gateway.remove.callCount, 3);
       sinon.assert.calledOnceWithExactly(loggedError, failure);
     });
   });
 
   describe('single provider removals', function () {
-    for (const method of ['removeUnsubscribe', 'removeComplaint'] as const) {
+    for (const [method, reason] of [
+      ['removeUnsubscribe', 'unsubscribe'],
+      ['removeComplaint', 'complaint'],
+    ] as const) {
       it(`${method} resolves undefined after the provider call and leaves the local row`, async function () {
         assert.equal(await list[method]('a@example.com'), undefined);
 
-        sinon.assert.calledOnceWithExactly(apiClient[method], 'a@example.com');
+        sinon.assert.calledOnceWithExactly(gateway.remove, 'a@example.com', reason);
         sinon.assert.notCalled(Suppression.destroy);
         sinon.assert.notCalled(loggedError);
       });
 
       it(`${method} logs a provider failure and resolves false`, async function () {
         const failure = new Error('provider failed');
-        apiClient[method].rejects(failure);
+        gateway.remove.rejects(failure);
 
         assert.equal(await list[method]('a@example.com'), false);
         sinon.assert.calledOnceWithExactly(loggedError, failure);
@@ -303,7 +326,11 @@ describe('MailgunEmailSuppressionList', function () {
         config: { get: (key: string) => (key === 'bulkEmail' ? bulkEmail : undefined) },
         settings: { get: () => undefined },
       });
-      return new MailgunEmailSuppressionList({ Suppression, apiClient: client });
+      const mailgunGateway = createMailgunSuppressionGateway({ mailgunClient: client });
+      return new MailgunEmailSuppressionList({
+        Suppression,
+        getSuppressionGateway: () => mailgunGateway,
+      });
     }
 
     beforeEach(function () {
