@@ -28,7 +28,10 @@ export type ProviderEmailEvent = {
     readonly message: string;
     readonly enhancedCode: string | null;
   } | null;
-  /** The provider dropped the message because the address is on its suppression list */
+  /**
+   * The provider dropped the message because the address bounced or complained before. Ghost then
+   * suppresses the address itself, so all of the member's email stops
+   */
   readonly suppressed: boolean;
 };
 

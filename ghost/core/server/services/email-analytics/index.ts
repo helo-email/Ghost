@@ -3,7 +3,6 @@ import type { Knex } from 'knex';
 import type { PrometheusClient } from '@tryghost/prometheus-metrics';
 import type { ConfigInstance } from '../../../shared/config/loader';
 import type { GhostMetrics } from '@tryghost/metrics';
-import type SettingsCache from '../../../shared/settings-cache';
 import { EmailAnalyticsServiceWrapper } from './email-analytics-service-wrapper';
 // @ts-expect-error This module lacks type definitions.
 import { AGGREGATE_MEMBER_STATS_METRIC_NAME } from './newsletter-email-analytics-batch-processor';
@@ -20,12 +19,11 @@ import type EmailSuppressionList from '../email-suppression-list';
 import type { EmailRecipientFailure, EmailSpamComplaintEvent, Email } from '../../models';
 import type DomainEvents from '@tryghost/domain-events';
 import { Queries } from './lib/queries';
-import { AUTOMATION_EMAIL_TAG } from '../member-welcome-emails/constants';
+import type { EmailProvider } from '../../lib/email-providers/provider';
 import type * as AutomationsApi from '../automations/automations-api';
 import { AutomationEmailAnalyticsBatchProcessor } from './automation-email-analytics-batch-processor';
 import { GiftEmailAnalyticsBatchProcessor } from './gift-email-analytics-batch-processor';
 import type { GiftDeliveryService } from '../gifts/gift-delivery-service';
-import { GIFT_DELIVERY_EMAIL_TAG } from '../gifts/constants';
 import EmailAnalyticsFetchLatestJob from './jobs/email-analytics-fetch-latest-job';
 import EmailAnalyticsAutomationFetchLatestJob from './jobs/email-analytics-automation-fetch-latest-job';
 import EmailAnalyticsGiftFetchLatestJob from './jobs/email-analytics-gift-fetch-latest-job';
@@ -74,6 +72,7 @@ export const init = ({
   config,
   db,
   domainEvents,
+  emailProvider,
   emailSuppressionList,
   ghostServer,
   giftDeliveryService,
@@ -81,7 +80,6 @@ export const init = ({
   models: { Email, EmailRecipientFailure, EmailSpamComplaintEvent },
   metrics,
   prometheusClient,
-  settingsCache,
 }: {
   automationsApi: Pick<
     typeof AutomationsApi,
@@ -90,6 +88,7 @@ export const init = ({
   config: Pick<ConfigInstance, 'get'>;
   db: { knex: Knex };
   domainEvents: Pick<typeof DomainEvents, 'dispatch'>;
+  emailProvider: Pick<EmailProvider, 'events' | 'capabilities'>;
   emailSuppressionList: Pick<typeof EmailSuppressionList, 'removeComplaint' | 'removeUnsubscribe'>;
   ghostServer?: ShutdownRegistry;
   giftDeliveryService: Pick<GiftDeliveryService, 'recordOutcome'>;
@@ -101,7 +100,6 @@ export const init = ({
   };
   metrics: Pick<GhostMetrics, 'metric'>;
   prometheusClient: Pick<PrometheusClient, 'registerCounter' | 'getMetric'> | null;
-  settingsCache: Pick<typeof SettingsCache, 'get'>;
 }) => {
   if (newsletters) {
     // An in-process restart (test harness) keeps these instances but boots a
@@ -133,16 +131,6 @@ export const init = ({
     prometheusClient,
   });
 
-  const newsletterMailgunTags = ['bulk-email'];
-  const automationMailgunTags = [AUTOMATION_EMAIL_TAG];
-  const giftMailgunTags = [GIFT_DELIVERY_EMAIL_TAG];
-  const mailgunTagFromConfig = config.get('bulkEmail:mailgun:tag');
-  if (mailgunTagFromConfig) {
-    newsletterMailgunTags.push(mailgunTagFromConfig);
-    automationMailgunTags.push(mailgunTagFromConfig);
-    giftMailgunTags.push(mailgunTagFromConfig);
-  }
-
   prometheusClient?.registerCounter({
     name: AGGREGATE_MEMBER_STATS_METRIC_NAME,
     help: 'Count of member stats aggregations',
@@ -153,7 +141,8 @@ export const init = ({
     jobType: EmailAnalyticsFetchLatestJob.type,
     config,
     queries,
-    mailgunTags: newsletterMailgunTags,
+    emailProvider,
+    stream: 'newsletters',
     jobNames: {
       latestNonOpened: 'email-analytics-latest-others',
       missing: 'email-analytics-missing',
@@ -169,7 +158,6 @@ export const init = ({
       },
     },
     metrics,
-    settingsCache,
     createEventProcessor: () =>
       new NewsletterEmailAnalyticsBatchProcessor({
         config,
@@ -184,7 +172,8 @@ export const init = ({
     jobType: EmailAnalyticsAutomationFetchLatestJob.type,
     config,
     queries,
-    mailgunTags: automationMailgunTags,
+    emailProvider,
+    stream: 'automations',
     jobNames: {
       latestNonOpened: 'email-analytics-automation-latest-others',
       missing: 'email-analytics-automation-missing',
@@ -199,7 +188,6 @@ export const init = ({
       },
     },
     metrics,
-    settingsCache,
     createEventProcessor: () =>
       new AutomationEmailAnalyticsBatchProcessor({
         automationsApi,
@@ -211,7 +199,8 @@ export const init = ({
     jobType: EmailAnalyticsGiftFetchLatestJob.type,
     config,
     queries,
-    mailgunTags: giftMailgunTags,
+    emailProvider,
+    stream: 'gifts',
     jobNames: {
       latestNonOpened: 'email-analytics-gifts-latest-others',
       missing: 'email-analytics-gifts-missing',
@@ -226,7 +215,6 @@ export const init = ({
       },
     },
     metrics,
-    settingsCache,
     createEventProcessor: () => new GiftEmailAnalyticsBatchProcessor({ giftDeliveryService }),
   });
 

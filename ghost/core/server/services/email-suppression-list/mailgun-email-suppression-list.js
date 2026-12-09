@@ -145,12 +145,11 @@ class MailgunEmailSuppressionList {
   async init() {
     this.Suppression = models.Suppression;
     const handleEvent = (reason) => async (event) => {
-      if (reason === 'bounce') {
+      if (reason === 'bounce' && !event.suppressed) {
         if (!Number.isInteger(event.error?.code)) {
           return;
         }
-        const suppressedByMailgun = event.error.code === 607 || event.error.code === 605;
-        if (!suppressedByMailgun && !(await this.isRepeatedlyUndeliverable(event))) {
+        if (!(await this.isRepeatedlyUndeliverable(event))) {
           return;
         }
       }

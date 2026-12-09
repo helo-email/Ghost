@@ -101,11 +101,6 @@
   },
   {
     "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-analytics/fetch-mailgun-events.ts",
-    "to": "ghost/core/server/lib/mailgun/mailgun-client.js"
-  },
-  {
-    "rule": "service-dependencies",
     "from": "ghost/core/server/services/email-analytics/jobs/email-analytics-job-scheduler.ts",
     "to": "@tryghost/logging"
   },

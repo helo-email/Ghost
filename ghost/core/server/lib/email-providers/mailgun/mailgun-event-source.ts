@@ -2,8 +2,12 @@ import type { EmailEventSource, ProviderEmailEvent, ProviderEmailEventType } fro
 import { mailgunTags, type MailgunClientEvent, type MailgunProviderOptions } from './mailgun-api';
 
 const EVENT_PAGE_LIMIT = 300;
-/** Mailgun's suppression codes: a previous bounce, an unsubscribe and a complaint */
-const SUPPRESSED_DELIVERY_CODES = new Set([605, 606, 607]);
+/**
+ * Mailgun's codes for a send it dropped because the address previously bounced (605) or
+ * complained (607). An unsubscribed address (606) is left out: Ghost tracks unsubscribes itself,
+ * and suppressing it would stop all of the member's email
+ */
+const SUPPRESSED_DELIVERY_CODES = new Set([605, 607]);
 
 /** Reads delivery events back from Mailgun's events API, oldest first, through `MailgunClient` */
 export function createMailgunEventSource(

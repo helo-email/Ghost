@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import type { ProviderEmailEvent } from '../../../../../../core/server/lib/email-providers/events';
 import {
   MAILGUN_STREAM_TAGS,
+  mailgunTags,
   type MailgunApiClient,
+  type MailgunClientEvent,
 } from '../../../../../../core/server/lib/email-providers/mailgun/mailgun-api';
+import { createMailgunEventSource } from '../../../../../../core/server/lib/email-providers/mailgun/mailgun-event-source';
 import {
   createMailgunSender,
   failureForStatus,
@@ -148,5 +152,67 @@ describe('Mailgun email provider', function () {
 
       assert.equal(err.context, 'Lost');
     });
+  });
+
+  it("adds the site's configured tag to a stream's tag", function () {
+    const config = { get: (key: string) => (key === 'bulkEmail:mailgun:tag' ? 'site-tag' : null) };
+
+    assert.deepEqual(mailgunTags(config, 'automations'), ['automation-email', 'site-tag']);
+  });
+
+  it.each([undefined, ''])('adds no site tag when it is configured as %o', function (siteTag) {
+    const config = { get: () => siteTag };
+
+    assert.deepEqual(mailgunTags(config, 'gifts'), ['gift-delivery']);
+  });
+
+  it('marks only previous bounces and complaints as suppressed', async function () {
+    const failure = (code: number): MailgunClientEvent => ({
+      id: `event-${code}`,
+      type: 'failed',
+      severity: 'permanent',
+      recipientEmail: 'member@example.com',
+      providerId: 'message-id',
+      timestamp: new Date('2026-12-01T00:00:00Z'),
+      error: {
+        code,
+        message: 'Not delivering',
+        enhancedCode: null,
+      },
+    });
+    const mailgunClient = {
+      fetchEvents: async (
+        _query: unknown,
+        batchHandler: (events: MailgunClientEvent[]) => Promise<void>,
+      ) => {
+        await batchHandler([failure(605), failure(606), failure(607), failure(550)]);
+        return undefined;
+      },
+    } as unknown as MailgunApiClient;
+    const received: ProviderEmailEvent[] = [];
+
+    await createMailgunEventSource({
+      mailgunClient,
+      config: { get: () => undefined },
+    }).fetchEvents({
+      stream: 'newsletters',
+      begin: new Date('2026-11-30T00:00:00Z'),
+      end: new Date('2026-12-02T00:00:00Z'),
+      types: ['failed'],
+      maxEvents: Infinity,
+      batchHandler: async (events) => {
+        received.push(...events);
+      },
+    });
+
+    assert.deepEqual(
+      received.map((event) => [event.error?.code, event.suppressed]),
+      [
+        [605, true],
+        [606, false],
+        [607, true],
+        [550, false],
+      ],
+    );
   });
 });

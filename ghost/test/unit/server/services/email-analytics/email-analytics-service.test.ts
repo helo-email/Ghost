@@ -39,6 +39,7 @@ function createService({
     createEventProcessor: createStubEventProcessor,
     jobNames: JOB_NAMES,
     cursorSeed: NEWSLETTER_CURSOR_SEED,
+    eventConsistencyWindowMs: 30 * 60 * 1000,
     ...serviceOverrides,
   });
 }

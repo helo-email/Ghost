@@ -401,7 +401,7 @@ describe('MailgunEmailSuppressionList', function () {
       return calls[index].args[1];
     }
 
-    function bounce(error: unknown) {
+    function bounce(error: unknown, options: { suppressed?: boolean } = {}) {
       return EmailBouncedEvent.create({
         email: 'a@example.com',
         memberId: 'member-id',
@@ -409,6 +409,7 @@ describe('MailgunEmailSuppressionList', function () {
         emailRecipientId: 'recipient-id',
         error: error as EmailBouncedEventType['error'],
         timestamp: new Date('2020-01-01T00:00:00Z'),
+        suppressed: options.suppressed,
       });
     }
 
@@ -498,27 +499,35 @@ describe('MailgunEmailSuppressionList', function () {
       sinon.assert.notCalled(sharedSuppression.add);
     });
 
-    for (const code of [605, 607]) {
-      it(`stores and dispatches a bounce with Mailgun suppression code ${code}`, async function () {
-        await list.init();
-        const event = bounce({ code, message: 'suppressed' });
+    it('stores and dispatches a bounce the provider dropped as suppressed', async function () {
+      await list.init();
+      // A code that would not otherwise count as undeliverable
+      const event = bounce({ code: 554, message: 'suppressed' }, { suppressed: true });
 
-        await handlerFor(EmailBouncedEvent)(event);
+      await handlerFor(EmailBouncedEvent)(event);
 
-        sinon.assert.calledOnceWithExactly(sharedSuppression.add, {
-          email: 'a@example.com',
-          email_id: 'email-id',
-          reason: 'bounce',
-          created_at: event.timestamp,
-        });
-        sinon.assert.calledOnce(dispatch);
-        assert.deepEqual(dispatch.firstCall.args[0].data, {
-          emailAddress: 'a@example.com',
-          emailId: 'email-id',
-          reason: 'bounce',
-        });
+      sinon.assert.calledOnceWithExactly(sharedSuppression.add, {
+        email: 'a@example.com',
+        email_id: 'email-id',
+        reason: 'bounce',
+        created_at: event.timestamp,
       });
-    }
+      sinon.assert.calledOnce(dispatch);
+      assert.deepEqual(dispatch.firstCall.args[0].data, {
+        emailAddress: 'a@example.com',
+        emailId: 'email-id',
+        reason: 'bounce',
+      });
+    });
+
+    it('leaves recognising suppression codes to the provider', async function () {
+      await list.init();
+
+      await handlerFor(EmailBouncedEvent)(bounce({ code: 605, message: 'suppressed' }));
+
+      sinon.assert.notCalled(sharedSuppression.add);
+      sinon.assert.notCalled(dispatch);
+    });
 
     for (const [label, error] of [
       ['no error', null],
@@ -552,7 +561,9 @@ describe('MailgunEmailSuppressionList', function () {
         await list.init();
         sharedSuppression.add.rejects(Object.assign(new Error('duplicate'), { code }));
 
-        await handlerFor(EmailBouncedEvent)(bounce({ code: 605, message: 'suppressed' }));
+        await handlerFor(EmailBouncedEvent)(
+          bounce({ code: 605, message: 'suppressed' }, { suppressed: true }),
+        );
 
         sinon.assert.calledOnce(dispatch);
         sinon.assert.calledOnce(loggedInfo);

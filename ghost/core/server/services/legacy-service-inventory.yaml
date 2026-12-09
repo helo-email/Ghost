@@ -1033,17 +1033,17 @@ services:
         reason: >-
           The main root explicitly wires three executors, while jobs/index.js independently creates
           a scheduler used by Email, Gifts and Automations. Newsletter processing also constructs
-          Email implementation classes, and provider creation and logging remain inside analytics
-          helpers. A root-only move must preserve these separate retained instances, late job lookup
-          and call-time provider configuration.
+          Email implementation classes, and logging remains inside analytics helpers. Boot passes
+          the email provider root's instance, which reads its configuration on every call. A
+          root-only move must preserve these separate retained instances, late job lookup and
+          call-time provider configuration.
         preparation:
           - >-
             Bring the scheduler composition under the root while preserving its late jobs getter,
             existing scheduling gates and public scheduling callers.
           - >-
-            Inject the Mailgun client factory, logger and query/helper operations through the
-            wrappers and processors; keep client construction per fetch and config/settings reads
-            live.
+            Inject the logger and query/helper operations through the wrappers and processors; keep
+            the email provider's config/settings reads live.
           - >-
             Define the ready aggregate and dependency order for member repositories, gift delivery
             and automation APIs before replacing the current three getters.
@@ -1052,7 +1052,7 @@ services:
           - core/server/services/email-analytics/index.ts
           - core/server/services/email-analytics/jobs/index.js
           - core/server/services/email-analytics/email-analytics-service-wrapper.ts
-          - core/server/services/email-analytics/fetch-mailgun-events.ts
+          - core/server/services/email-provider/index.ts
           - core/server/services/email-service/email-service-wrapper.js
           - core/server/services/gifts/index.ts
           - core/boot.js
@@ -1088,10 +1088,11 @@ services:
       construction:
         summary: >-
           Init constructs one Queries retaining the supplied knex, newsletter storage/event
-          processor, and three wrappers with separate job names, tags and cursor seeds. Each
+          processor, and three wrappers with separate job names, provider streams and cursor seeds. Each
           wrapper constructs an EmailAnalyticsService; each fetch creates a batch processor,
           while newsletter storage, pending updates and provider-ID cache are shared across its
-          fetches. MailgunClient and its SDK client are created per provider fetch. The separate
+          fetches. The wrappers share boot's email provider, whose MailgunClient creates an SDK
+          client per call. The separate
           jobs entry eagerly constructs a scheduler borrowing models/config; its callback
           resolves the current jobs instance per registration. Boot is the production root
           initializer; no other deep implementation composition was found. Root units check
@@ -1102,14 +1103,14 @@ services:
           - core/server/services/email-analytics/email-analytics-service.ts
           - core/server/services/email-analytics/jobs/index.js
           - core/server/services/email-analytics/jobs/email-analytics-job-scheduler.ts
-          - core/server/services/email-analytics/fetch-mailgun-events.ts
+          - core/server/lib/email-providers/mailgun/mailgun-event-source.ts
           - core/server/services/email-analytics/lib/queries.ts
           - core/server/services/email-service/email-event-processor.js
           - core/server/services/email-service/newsletter-email-event-storage.js
           - core/server/lib/mailgun/mailgun-client.js
         tests:
           - test/unit/server/services/email-analytics/index.test.ts
-          - test/unit/server/services/email-analytics/fetch-mailgun-events.test.ts
+          - test/unit/server/lib/email-providers/mailgun/mailgun-email-provider.test.ts
       consumers:
         summary: >-
           Boot passes the three wrappers to jobs handlers that retain them and return startFetch
@@ -1193,14 +1194,15 @@ services:
       configuration:
         summary: >-
           Defaults enable analytics/background scheduling, disable batch processing, and disable
-          open-throughput metrics with threshold 500. Root captures optional site Mailgun tag,
-          pipeline names/seeds and collaborators; wrappers/processors retain config/settings
-          facades and read processing/metric options during work. Each provider fetch rereads
+          open-throughput metrics with threshold 500. Root captures pipeline streams, names/seeds
+          and collaborators; wrappers/processors retain the config facade and read
+          processing/metric options during work. The Mailgun provider adds the optional site tag
+          to each stream's tag. Each provider fetch rereads
           Mailgun config or settings, with configured bulkEmail.mailgun taking precedence, and
           optional fallback domain. Mailgun requests use AND tags, OR event types, ascending
           pages of 300 and a configured SDK timeout of 60 seconds. Gifts omit the opens pass.
-          Scheduler units assert flag gates, bypasses and seeded five-minute cron values; fetch
-          units assert request options with a stubbed client. Nock Mailgun units assert selected
+          Scheduler units assert flag gates, bypasses and seeded five-minute cron values; wrapper
+          units assert the stream, event types and window asked of a fake provider. Nock Mailgun units assert selected
           paging/domain-safe cursors, not timeout completion. Test overrides do not establish
           production hot reload of captured tags, collaborators or registered schedules.
         sources:
@@ -1209,14 +1211,15 @@ services:
           - core/server/services/email-analytics/index.ts
           - core/server/services/email-analytics/email-analytics-service-wrapper.ts
           - core/server/services/email-analytics/jobs/email-analytics-job-scheduler.ts
-          - core/server/services/email-analytics/fetch-mailgun-events.ts
+          - core/server/lib/email-providers/mailgun/mailgun-api.ts
+          - core/server/lib/email-providers/mailgun/mailgun-event-source.ts
           - core/server/services/email-analytics/newsletter-email-analytics-batch-processor.js
           - core/server/lib/mailgun/mailgun-client.js
         tests:
           - test/unit/server/services/email-analytics/index.test.ts
           - test/unit/server/services/email-analytics/email-analytics-job-scheduler.test.ts
           - test/unit/server/services/email-analytics/email-analytics-service-wrapper.test.ts
-          - test/unit/server/services/email-analytics/fetch-mailgun-events.test.ts
+          - test/unit/server/lib/email-providers/mailgun/mailgun-email-provider.test.ts
           - test/unit/server/lib/mailgun/mailgun-client.test.js
       resources:
         summary: >-
@@ -1864,7 +1867,8 @@ services:
       failures:
         summary: >-
           Reads log query/mapping failures and return unsuppressed; one bulk failure defaults
-          the whole result. Bounce handling accepts only integer 605/607; complaints always
+          the whole result. Bounce handling accepts a bounce the provider marked suppressed, or
+          an integer-coded bounce from a repeatedly undeliverable address; complaints always
           attempt a row. Duplicate-key errors still dispatch, while other insert failures log
           and stop. removeEmail awaits bounce, complaint and unsubscribe removal, then deletes
           the row; thrown failures return false. Provider false results are ignored, so failed

@@ -7,9 +7,6 @@ type Analytics = typeof import('../../../../../core/server/services/email-analyt
 let analytics: Analytics;
 let init: Analytics['init'];
 
-import { GIFT_DELIVERY_EMAIL_TAG } from '../../../../../core/server/services/gifts/constants';
-import { AUTOMATION_EMAIL_TAG } from '../../../../../core/server/services/member-welcome-emails/constants';
-
 describe('email analytics service', function () {
   const automationsApi = {
     getAutomatedEmailRecipientsByMailgunIds: sinon.stub(),
@@ -18,7 +15,15 @@ describe('email analytics service', function () {
   const config = { get: sinon.stub() };
   const domainEvents = { dispatch: sinon.stub() };
   const metrics = { metric: sinon.stub() };
-  const settingsCache = { get: sinon.stub() };
+  const emailProvider = {
+    events: { fetchEvents: sinon.stub() },
+    capabilities: {
+      scheduledDelivery: true,
+      fallbackDomain: true,
+      removableSuppressions: new Set<never>(),
+      eventConsistencyWindowMs: 30 * 60 * 1000,
+    },
+  };
   const giftDeliveryService = { recordOutcome: sinon.stub() };
 
   let newslettersInit: sinon.SinonStub;
@@ -29,7 +34,6 @@ describe('email analytics service', function () {
 
   beforeEach(async function () {
     config.get.reset();
-    config.get.withArgs('bulkEmail:mailgun:tag').returns('custom-mailgun-tag');
     const createWrapper = () => ({
       startFetch: sinon.stub().resolves(),
       onPreStop: sinon.stub(),
@@ -68,6 +72,7 @@ describe('email analytics service', function () {
         }),
       },
       domainEvents,
+      emailProvider,
       emailSuppressionList: {
         removeComplaint: sinon.stub(),
         removeUnsubscribe: sinon.stub(),
@@ -84,7 +89,6 @@ describe('email analytics service', function () {
       },
       metrics,
       prometheusClient: null,
-      settingsCache,
     };
   });
 
@@ -142,7 +146,7 @@ describe('email analytics service', function () {
     }
   });
 
-  it('initializes newsletter, automation, and gift analytics with configured Mailgun tags', function () {
+  it('initializes newsletter, automation, and gift analytics on their own provider streams', function () {
     init(dependencies);
 
     sinon.assert.calledOnceWithExactly(
@@ -150,7 +154,8 @@ describe('email analytics service', function () {
       sinon.match({
         config,
         jobType: 'email-analytics-fetch-latest',
-        mailgunTags: ['bulk-email', 'custom-mailgun-tag'],
+        emailProvider,
+        stream: 'newsletters',
         jobNames: {
           latestNonOpened: 'email-analytics-latest-others',
           missing: 'email-analytics-missing',
@@ -166,7 +171,6 @@ describe('email analytics service', function () {
           },
         },
         metrics,
-        settingsCache,
         createEventProcessor: sinon.match.func,
       }),
     );
@@ -176,7 +180,8 @@ describe('email analytics service', function () {
       sinon.match({
         config,
         jobType: 'email-analytics-automation-fetch-latest',
-        mailgunTags: [AUTOMATION_EMAIL_TAG, 'custom-mailgun-tag'],
+        emailProvider,
+        stream: 'automations',
         jobNames: {
           latestNonOpened: 'email-analytics-automation-latest-others',
           missing: 'email-analytics-automation-missing',
@@ -191,7 +196,6 @@ describe('email analytics service', function () {
           },
         },
         metrics,
-        settingsCache,
         createEventProcessor: sinon.match.func,
       }),
     );
@@ -201,7 +205,8 @@ describe('email analytics service', function () {
       sinon.match({
         config,
         jobType: 'email-analytics-gift-fetch-latest',
-        mailgunTags: [GIFT_DELIVERY_EMAIL_TAG, 'custom-mailgun-tag'],
+        emailProvider,
+        stream: 'gifts',
         jobNames: {
           latestNonOpened: 'email-analytics-gifts-latest-others',
           missing: 'email-analytics-gifts-missing',
@@ -216,38 +221,10 @@ describe('email analytics service', function () {
           },
         },
         metrics,
-        settingsCache,
         createEventProcessor: sinon.match.func,
       }),
     );
   });
-
-  it('does not add a site tag to automation analytics when none is configured', function () {
-    config.get.withArgs('bulkEmail:mailgun:tag').returns(undefined);
-
-    init(dependencies);
-
-    sinon.assert.calledOnceWithExactly(
-      automationsInit,
-      sinon.match({
-        mailgunTags: [AUTOMATION_EMAIL_TAG],
-      }),
-    );
-  });
-
-  it.each([undefined, ''])(
-    'does not add a gift analytics site tag when configured as %s',
-    function (siteTag) {
-      config.get.withArgs('bulkEmail:mailgun:tag').returns(siteTag);
-
-      init(dependencies);
-
-      sinon.assert.calledOnceWithExactly(
-        giftsInit,
-        sinon.match({ mailgunTags: [GIFT_DELIVERY_EMAIL_TAG] }),
-      );
-    },
-  );
 
   it('registers Prometheus metrics for member stat aggregation', function () {
     const registerCounter = sinon.stub();

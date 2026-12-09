@@ -9,7 +9,32 @@ import {
 } from './email-analytics-service';
 import type { BatchEventProcessor } from './batch-event-processor';
 import type { Queries } from './lib/queries';
-import { fetchMailgunEvents } from './fetch-mailgun-events';
+import type { ProviderEmailEventType } from '../../lib/email-providers/events';
+import type { EmailProvider, EmailStream } from '../../lib/email-providers/provider';
+
+/** What a fetch asks the provider for when the job names no event types */
+const ALL_EVENT_TYPES: ReadonlyArray<ProviderEmailEventType> = [
+  'delivered',
+  'opened',
+  'failed',
+  'unsubscribed',
+  'complained',
+];
+
+export type EmailAnalyticsServiceWrapperOptions = Readonly<{
+  config: Pick<ConfigInstance, 'get'>;
+  logName: string;
+  jobType: string;
+  queries: Queries;
+  /** Reads the pipeline's events back, and says how long they can take to appear */
+  emailProvider: Pick<EmailProvider, 'events' | 'capabilities'>;
+  /** The pipeline's emails, which the provider filters its events by */
+  stream: EmailStream;
+  jobNames: JobNames;
+  cursorSeed: CursorSeed;
+  createEventProcessor: () => BatchEventProcessor;
+  metrics: Pick<GhostMetrics, 'metric'>;
+}>;
 
 export class EmailAnalyticsServiceWrapper {
   #logName: string;
@@ -27,44 +52,37 @@ export class EmailAnalyticsServiceWrapper {
     return `[EmailAnalytics:${this.#logName}]`;
   }
 
-  constructor({
-    logName,
-    jobType,
-    config,
-    queries,
-    mailgunTags,
-    jobNames,
-    cursorSeed,
-    createEventProcessor,
-    metrics,
-    settingsCache,
-  }: Readonly<{
-    config: Pick<ConfigInstance, 'get'>;
-    logName: string;
-    jobType: string;
-    queries: Queries;
-    mailgunTags: string[];
-    jobNames: JobNames;
-    cursorSeed: CursorSeed;
-    createEventProcessor: () => BatchEventProcessor;
-    metrics: Pick<GhostMetrics, 'metric'>;
-    settingsCache: { get: (key: string) => unknown };
-  }>) {
-    this.#logName = logName;
-    this.#jobType = jobType;
-    this.#completionEvent = `${jobType.replaceAll('-', '_')}.completed`;
+  constructor(options: EmailAnalyticsServiceWrapperOptions) {
+    this.#logName = options.logName;
+    this.#jobType = options.jobType;
+    this.#completionEvent = `${options.jobType.replaceAll('-', '_')}.completed`;
 
-    this.#config = config;
-    this.#metrics = metrics;
-    this.#fetchOpenedEvents = Boolean(cursorSeed.eventColumns.opened);
+    this.#config = options.config;
+    this.#metrics = options.metrics;
+    this.#fetchOpenedEvents = Boolean(options.cursorSeed.eventColumns.opened);
 
+    const { events, capabilities } = options.emailProvider;
     this.#service = new EmailAnalyticsService({
-      fetchEvents: (options) =>
-        fetchMailgunEvents({ ...options, config, settings: settingsCache, tags: mailgunTags }),
-      queries,
-      jobNames,
-      cursorSeed,
-      createEventProcessor,
+      fetchEvents: async (fetchOptions) => {
+        const result = await events.fetchEvents({
+          stream: options.stream,
+          begin: fetchOptions.begin,
+          end: fetchOptions.end,
+          types: fetchOptions.events ?? ALL_EVENT_TYPES,
+          maxEvents: fetchOptions.maxEvents,
+          signal: fetchOptions.signal,
+          batchHandler: fetchOptions.batchHandler,
+        });
+        return {
+          safeCursor: result.safeCursor ?? undefined,
+          interrupted: result.interrupted,
+        };
+      },
+      queries: options.queries,
+      jobNames: options.jobNames,
+      cursorSeed: options.cursorSeed,
+      createEventProcessor: options.createEventProcessor,
+      eventConsistencyWindowMs: capabilities.eventConsistencyWindowMs,
     });
 
     // Log the processing mode on initialization

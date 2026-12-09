@@ -10,6 +10,8 @@ export type EmailFailureData = {
   } | null;
   emailRecipientId: string;
   timestamp?: Date;
+  /** The provider dropped the message because the address bounced or complained before */
+  suppressed?: boolean;
 };
 
 export class EmailBouncedEvent {
@@ -20,6 +22,7 @@ export class EmailBouncedEvent {
   readonly error: EmailFailureData['error'];
   readonly emailRecipientId: string;
   readonly timestamp: Date;
+  readonly suppressed: boolean;
 
   private constructor({
     id,
@@ -29,6 +32,7 @@ export class EmailBouncedEvent {
     error,
     emailRecipientId,
     timestamp,
+    suppressed = false,
   }: EmailFailureData & { timestamp: Date }) {
     this.id = id;
     this.memberId = memberId;
@@ -37,6 +41,7 @@ export class EmailBouncedEvent {
     this.error = error;
     this.emailRecipientId = emailRecipientId;
     this.timestamp = timestamp;
+    this.suppressed = suppressed;
   }
 
   static create(data: EmailFailureData): EmailBouncedEvent {

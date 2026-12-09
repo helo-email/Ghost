@@ -11,6 +11,23 @@ import { JobsService } from '../../../../../core/server/services/jobs-service/jo
 import InMemoryJobsBackend from '../../../../../core/server/adapters/jobs/InMemoryJobsBackend';
 import { createLoggingFake } from '../../../../utils/logging-utils';
 
+function createEmailProvider(eventConsistencyWindowMs = 30 * 60 * 1000) {
+  return {
+    events: {
+      fetchEvents: sinon.stub().resolves({
+        safeCursor: null,
+        interrupted: false,
+      }),
+    },
+    capabilities: {
+      scheduledDelivery: true,
+      fallbackDomain: true,
+      removableSuppressions: new Set<never>(),
+      eventConsistencyWindowMs,
+    },
+  };
+}
+
 const jobTypes = {
   newsletters: 'email-analytics-fetch-latest',
   automations: 'email-analytics-automation-fetch-latest',
@@ -39,7 +56,8 @@ describe('EmailAnalyticsServiceWrapper', function () {
         get: (key?: string) => (key ? configOverrides[key] : undefined),
       },
       queries: sinon.createStubInstance(Queries),
-      mailgunTags: [],
+      emailProvider: createEmailProvider(),
+      stream: logName,
       jobNames: {
         latestNonOpened: 'email-analytics-latest-others',
         missing: 'email-analytics-missing',
@@ -53,9 +71,6 @@ describe('EmailAnalyticsServiceWrapper', function () {
           opened: 'opened_at',
           failed: 'failed_at',
         },
-      },
-      settingsCache: {
-        get: sinon.stub(),
       },
       createEventProcessor: sinon.stub().returns({
         process: sinon.stub().resolves(),
@@ -384,7 +399,8 @@ describe('EmailAnalyticsServiceWrapper', function () {
       jobType: jobTypes.gifts,
       config: { get: sinon.stub() },
       queries: sinon.createStubInstance(Queries),
-      mailgunTags: [],
+      emailProvider: createEmailProvider(),
+      stream: 'gifts',
       jobNames: {
         latestNonOpened: 'email-analytics-gifts-latest-others',
         missing: 'email-analytics-gifts-missing',
@@ -398,7 +414,6 @@ describe('EmailAnalyticsServiceWrapper', function () {
           failed: 'outcome_at',
         },
       },
-      settingsCache: { get: sinon.stub() },
       createEventProcessor: sinon.stub().returns({
         processBatch: sinon.stub().resolves(),
       }),
@@ -414,6 +429,88 @@ describe('EmailAnalyticsServiceWrapper', function () {
     await wrapper.startFetch();
 
     sinon.assert.notCalled(fetchLatestOpenedEvents);
+  });
+
+  describe('reading events from the provider', function () {
+    const now = new Date('2026-12-01T12:00:00Z');
+    const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60 * 1000);
+
+    function initProviderWrapper(
+      emailProvider: ReturnType<typeof createEmailProvider>,
+      processBatch = sinon.stub().resolves(),
+    ) {
+      const queries = sinon.createStubInstance(Queries);
+      // The newest delivered or failed event already stored
+      queries.getLastEventTimestamp.resolves(minutesAgo(35));
+      return new EmailAnalyticsServiceWrapper({
+        logName: 'automations',
+        jobType: jobTypes.automations,
+        config: { get: sinon.stub() },
+        queries,
+        emailProvider,
+        stream: 'automations',
+        jobNames: {
+          latestNonOpened: 'email-analytics-automation-latest-others',
+          missing: 'email-analytics-automation-missing',
+          latestOpened: 'email-analytics-automation-latest-opened',
+          scheduled: 'email-analytics-automation-scheduled',
+        },
+        cursorSeed: {
+          tableName: 'automated_email_recipients',
+          eventColumns: {
+            delivered: 'delivered_at',
+            opened: 'opened_at',
+          },
+        },
+        createEventProcessor: () => ({ processBatch }),
+        metrics: { metric: metricStub },
+      });
+    }
+
+    beforeEach(function () {
+      sinon.useFakeTimers({
+        now,
+        toFake: ['Date'],
+      });
+    });
+
+    it("asks for every event type on the pipeline's stream, inside the provider's consistency window", async function () {
+      const emailProvider = createEmailProvider(10 * 60 * 1000);
+
+      await initProviderWrapper(emailProvider).service.fetchMissing({ maxEvents: 500 });
+
+      sinon.assert.calledOnceWithExactly(
+        emailProvider.events.fetchEvents,
+        sinon.match({
+          stream: 'automations',
+          // With no sweep recorded, it covers four windows and stops one window back
+          begin: minutesAgo(40),
+          end: minutesAgo(10),
+          types: ['delivered', 'opened', 'failed', 'unsubscribed', 'complained'],
+          maxEvents: 500,
+        }),
+      );
+    });
+
+    it("hands the provider's events to the pipeline and resumes from its safe cursor", async function () {
+      const emailProvider = createEmailProvider();
+      const event = { id: 'event-1', type: 'delivered', timestamp: minutesAgo(30) };
+      emailProvider.events.fetchEvents.callsFake(async ({ batchHandler }) => {
+        await batchHandler([event]);
+        return {
+          safeCursor: minutesAgo(32),
+          interrupted: false,
+        };
+      });
+      const processBatch = sinon.stub().resolves();
+      const wrapper = initProviderWrapper(emailProvider, processBatch);
+
+      const result = await wrapper.service.fetchLatestNonOpenedEvents({ maxEvents: 1 });
+
+      assert.equal(result.eventCount, 1);
+      assert.deepEqual(processBatch.firstCall.args[0], [event]);
+      assert.deepEqual(await wrapper.service.getLastNonOpenedEventTimestamp(), minutesAgo(32));
+    });
   });
 
   describe('shutdown', function () {

@@ -82,7 +82,6 @@ type FetchEvents = (options: {
   signal?: AbortSignal;
 }) => Promise<FetchEventsResult | void>;
 
-const TRUST_THRESHOLD_MS = 30 * 60 * 1000; // 30 minutes
 const FETCH_LATEST_END_MARGIN_MS = 1 * 60 * 1000; // Do not fetch events newer than 1 minute (yet). Reduces the chance of having missed events in fetchLatest.
 
 /**
@@ -108,6 +107,8 @@ export class EmailAnalyticsService {
 
   #jobNames: JobNames;
   #cursorSeed: CursorSeed;
+  /** How long after an event happens it can still first appear in the provider's event API */
+  #eventConsistencyWindowMs: number;
 
   #fetchLatestNonOpenedData: FetchData;
   #fetchMissingData: FetchData;
@@ -120,18 +121,21 @@ export class EmailAnalyticsService {
     createEventProcessor,
     jobNames,
     cursorSeed,
+    eventConsistencyWindowMs,
   }: {
     queries: Queries;
     fetchEvents: FetchEvents;
     createEventProcessor: () => BatchEventProcessor;
     jobNames: JobNames;
     cursorSeed: CursorSeed;
+    eventConsistencyWindowMs: number;
   }) {
     this.queries = queries;
     this.#fetchEvents = fetchEvents;
     this.#createEventProcessor = createEventProcessor;
     this.#jobNames = jobNames;
     this.#cursorSeed = cursorSeed;
+    this.#eventConsistencyWindowMs = eventConsistencyWindowMs;
 
     this.#fetchLatestNonOpenedData = {
       running: false,
@@ -178,7 +182,7 @@ export class EmailAnalyticsService {
   }
 
   /**
-   * Returns the timestamp of the last non-opened event we processed. Defaults to now minus 30 minutes if we have no data yet.
+   * Returns the timestamp of the last non-opened event we processed. Defaults to the provider's event consistency window ago if we have no data yet.
    */
   async getLastNonOpenedEventTimestamp() {
     return (
@@ -188,12 +192,12 @@ export class EmailAnalyticsService {
         ['delivered', 'failed'],
         this.#cursorSeed,
       )) ??
-      new Date(Date.now() - TRUST_THRESHOLD_MS)
+      new Date(Date.now() - this.#eventConsistencyWindowMs)
     );
   }
 
   /**
-   * Returns the timestamp of the last opened event we processed. Defaults to now minus 30 minutes if we have no data yet.
+   * Returns the timestamp of the last opened event we processed. Defaults to the provider's event consistency window ago if we have no data yet.
    */
   async getLastOpenedEventTimestamp() {
     return (
@@ -203,18 +207,18 @@ export class EmailAnalyticsService {
         ['opened'],
         this.#cursorSeed,
       )) ??
-      new Date(Date.now() - TRUST_THRESHOLD_MS)
+      new Date(Date.now() - this.#eventConsistencyWindowMs)
     );
   }
 
   /**
-   * Returns the timestamp of the last missing event we processed. Defaults to now minus 2h if we have no data yet.
+   * Returns the timestamp of the last missing event we processed. Defaults to four consistency windows ago if we have no data yet.
    */
   async getLastMissingEventTimestamp() {
     return (
       this.#fetchMissingData?.lastEventTimestamp ??
       (await this.queries.getLastJobRunTimestamp(this.#fetchMissingData.jobName)) ??
-      new Date(Date.now() - TRUST_THRESHOLD_MS * 4)
+      new Date(Date.now() - this.#eventConsistencyWindowMs * 4)
     );
   }
 
@@ -226,7 +230,7 @@ export class EmailAnalyticsService {
     signal,
   }: { maxEvents?: number; signal?: AbortSignal } = {}): Promise<EmailAnalyticsFetchResult> {
     const begin = await this.getLastOpenedEventTimestamp();
-    const end = new Date(Date.now() - FETCH_LATEST_END_MARGIN_MS); // Always stop at x minutes ago to give Mailgun a bit more time to stabilize storage
+    const end = new Date(Date.now() - FETCH_LATEST_END_MARGIN_MS); // Always stop at x minutes ago to give the provider a bit more time to stabilize storage
 
     if (end <= begin) {
       // Skip for now
@@ -257,7 +261,7 @@ export class EmailAnalyticsService {
     signal,
   }: { maxEvents?: number; signal?: AbortSignal } = {}): Promise<EmailAnalyticsFetchResult> {
     const begin = await this.getLastNonOpenedEventTimestamp();
-    const end = new Date(Date.now() - FETCH_LATEST_END_MARGIN_MS); // Always stop at x minutes ago to give Mailgun a bit more time to stabilize storage
+    const end = new Date(Date.now() - FETCH_LATEST_END_MARGIN_MS); // Always stop at x minutes ago to give the provider a bit more time to stabilize storage
 
     if (end <= begin) {
       // Skip for now
@@ -281,7 +285,7 @@ export class EmailAnalyticsService {
   }
 
   /**
-   * Fetches events that are older than 30 minutes, because then the 'storage' of the Mailgun API is stable. And we are sure we don't miss any events.
+   * Fetches events older than the provider's event consistency window, because by then its event API is stable. And we are sure we don't miss any events.
    * @param [options.maxEvents] Not a strict maximum. We stop fetching after we reached the maximum AND received at least one event after begin (not equal) to prevent deadlocks.
    */
   async fetchMissing({
@@ -290,10 +294,10 @@ export class EmailAnalyticsService {
   }: { maxEvents?: number; signal?: AbortSignal } = {}): Promise<EmailAnalyticsFetchResult> {
     const begin = await this.getLastMissingEventTimestamp();
 
-    // Always stop at the earlier of the time the fetchLatest started fetching on or 30 minutes ago
+    // Always stop at the earlier of the time the fetchLatest started fetching on or one consistency window ago
     const end = new Date(
       Math.min(
-        Date.now() - TRUST_THRESHOLD_MS,
+        Date.now() - this.#eventConsistencyWindowMs,
         this.#fetchLatestNonOpenedData?.lastBegin?.getTime() || Date.now(), // Fallback to now if the previous job didn't run, for whatever reason, prevents catastrophic error
       ),
     );
@@ -463,7 +467,7 @@ export class EmailAnalyticsService {
   /**
    * Start fetching analytics and store the data of the progress inside fetchData
    * @param [options.maxEvents=Infinity] - Maximum number of events to fetch. Not a strict maximum. We stop fetching after we reached the maximum AND received at least one event after begin (not equal) to prevent deadlocks.
-   * @param [options.eventTypes] - Array of event types to fetch. If not provided, Mailgun will return all event types.
+   * @param [options.eventTypes] - Array of event types to fetch. If not provided, the provider returns all event types.
    * @param [options.skipUnchanged] - Skip aggregation when the run only replays events that are already stored.
    * @param [options.signal] - Stops fetching and aggregation at the next batch boundary.
    */
@@ -485,7 +489,7 @@ export class EmailAnalyticsService {
       signal?: AbortSignal;
     },
   ): Promise<EmailAnalyticsFetchResult> {
-    // Start where we left of, or the last stored event in the database, or start 30 minutes ago if we have nothing available
+    // Start where we left of, or the last stored event in the database, or start one consistency window ago if we have nothing available
     // Store that we started fetching
     fetchData.running = true;
     fetchData.lastStarted = new Date();
@@ -500,7 +504,7 @@ export class EmailAnalyticsService {
     let memberAggregationTimeMs = 0;
 
     let eventCount = 0;
-    // Without eventTypes Mailgun returns every event type, including opens
+    // Without eventTypes the provider returns every event type, including opens
     const includeOpenedEvents = eventTypes?.includes('opened') ?? true;
 
     const eventProcessor = this.#createEventProcessor();
@@ -605,7 +609,7 @@ export class EmailAnalyticsService {
       });
       interrupted = Boolean(fetchResult?.interrupted);
 
-      // A void result means fetching was skipped (for example, Mailgun is not configured).
+      // A void result means fetching was skipped.
       // Empty successful windows still establish progress through their requested end.
       if (fetchResult) {
         fetchedThrough = fetchResult.safeCursor ?? end;
