@@ -9,7 +9,7 @@ const MailgunClient = require('../../../core/server/lib/mailgun/mailgun-client')
 const emailAnalytics = require('../../../core/server/services/email-analytics');
 const models = require('../../../core/server/models');
 
-describe('MailgunEmailSuppressionList', function () {
+describe('StoredEmailSuppressionList', function () {
   let agent;
   let events = [];
 

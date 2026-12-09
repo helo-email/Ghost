@@ -14,7 +14,7 @@ const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-cl
 const {
   createMailgunSuppressionGateway,
 } = require('../../../../../core/server/lib/email-providers/mailgun/mailgun-suppression-gateway');
-const MailgunEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/mailgun-email-suppression-list');
+const StoredEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/stored-email-suppression-list');
 // Required, not imported, so the test shares the event classes the service requires.
 const {
   EmailBouncedEvent,
@@ -53,13 +53,13 @@ function removedReasons(gateway: ReturnType<typeof createGateway>) {
 
 const unsuppressed = { suppressed: false, info: null };
 
-describe('MailgunEmailSuppressionList', function () {
+describe('StoredEmailSuppressionList', function () {
   let sandbox: sinon.SinonSandbox;
   let Suppression: ReturnType<typeof createSuppressionModel>;
   let gateway: ReturnType<typeof createGateway>;
   let loggedError: sinon.SinonStub;
   let loggedInfo: sinon.SinonStub;
-  let list: InstanceType<typeof MailgunEmailSuppressionList>;
+  let list: InstanceType<typeof StoredEmailSuppressionList>;
 
   beforeEach(function () {
     sandbox = sinon.createSandbox();
@@ -67,7 +67,7 @@ describe('MailgunEmailSuppressionList', function () {
     gateway = createGateway();
     loggedError = sandbox.stub(logging, 'error');
     loggedInfo = sandbox.stub(logging, 'info');
-    list = new MailgunEmailSuppressionList({
+    list = new StoredEmailSuppressionList({
       Suppression,
       getSuppressionGateway: () => gateway,
     });
@@ -259,7 +259,7 @@ describe('MailgunEmailSuppressionList', function () {
 
     it('logs and returns false, keeping the local row, while the email provider isn’t ready', async function () {
       const notReady = new Error('Email provider is not initialized');
-      list = new MailgunEmailSuppressionList({
+      list = new StoredEmailSuppressionList({
         Suppression,
         getSuppressionGateway: () => {
           throw notReady;
@@ -327,7 +327,7 @@ describe('MailgunEmailSuppressionList', function () {
         settings: { get: () => undefined },
       });
       const mailgunGateway = createMailgunSuppressionGateway({ mailgunClient: client });
-      return new MailgunEmailSuppressionList({
+      return new StoredEmailSuppressionList({
         Suppression,
         getSuppressionGateway: () => mailgunGateway,
       });

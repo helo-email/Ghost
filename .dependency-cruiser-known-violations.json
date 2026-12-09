@@ -316,27 +316,27 @@
   },
   {
     "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/mailgun-email-suppression-list.js",
+    "from": "ghost/core/server/services/email-suppression-list/stored-email-suppression-list.js",
     "to": "packages/domain-events/src/index.ts"
   },
   {
     "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/mailgun-email-suppression-list.js",
+    "from": "ghost/core/server/services/email-suppression-list/stored-email-suppression-list.js",
     "to": "@tryghost/logging"
   },
   {
     "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/mailgun-email-suppression-list.js",
+    "from": "ghost/core/server/services/email-suppression-list/stored-email-suppression-list.js",
     "to": "ghost/core/server/models/index.js"
   },
   {
     "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/mailgun-email-suppression-list.js",
+    "from": "ghost/core/server/services/email-suppression-list/stored-email-suppression-list.js",
     "to": "ghost/core/server/services/email-service/events/email-bounced-event.ts"
   },
   {
     "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-suppression-list/mailgun-email-suppression-list.js",
+    "from": "ghost/core/server/services/email-suppression-list/stored-email-suppression-list.js",
     "to": "ghost/core/server/services/email-service/events/spam-complaint-event.ts"
   },
   {

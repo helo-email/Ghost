@@ -8,7 +8,7 @@ const DomainEvents = require(require.resolve('@tryghost/domain-events', { paths:
 const models = require('../../../../../core/server/models');
 const config = require('../../../../../core/shared/config');
 const emailProvider = require('../../../../../core/server/services/email-provider').default;
-const MailgunEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/mailgun-email-suppression-list');
+const StoredEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/stored-email-suppression-list');
 
 describe('Email suppression list service root', function () {
   let sandbox: sinon.SinonSandbox;
@@ -25,7 +25,7 @@ describe('Email suppression list service root', function () {
     const root = require(ROOT_PATH);
     await emailProvider.init({ config });
 
-    assert.ok(root instanceof MailgunEmailSuppressionList);
+    assert.ok(root instanceof StoredEmailSuppressionList);
     assert.equal(root.Suppression, models.Suppression);
     assert.equal(root.getSuppressionGateway(), emailProvider.service.suppressions);
     // Retained across requires: consumers capture this one object.
@@ -68,7 +68,7 @@ describe('Email suppression list service root', function () {
 
       const root = require(ROOT_PATH);
 
-      assert.ok(root instanceof MailgunEmailSuppressionList);
+      assert.ok(root instanceof StoredEmailSuppressionList);
       assert.equal(reads, 0);
     });
 

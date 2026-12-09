@@ -29,9 +29,12 @@ function isUndeliverableAddress({ code, enhancedCode, message }) {
 /** @import {SuppressionGateway} from '../../lib/email-providers/suppressions' */
 
 /**
+ * Ghost's own suppression list, stored in its database. It records the bounces and complaints the
+ * email provider reports, and removes an address from the provider's lists along with its own.
+ *
  * @implements {IEmailSuppressionList}
  */
-class MailgunEmailSuppressionList {
+class StoredEmailSuppressionList {
   /**
    * @param {object} deps
    * @param {import('bookshelf').Model} deps.Suppression
@@ -229,4 +232,4 @@ class MailgunEmailSuppressionList {
   }
 }
 
-module.exports = MailgunEmailSuppressionList;
+module.exports = StoredEmailSuppressionList;

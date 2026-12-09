@@ -1445,7 +1445,7 @@ services:
           - core/server/services/comments/comments-service-emails.js
           - core/server/services/jobs-service/register-job-handlers.ts
           - core/server/services/email-analytics/index.ts
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/services/members-events/last-seen-at-updater.js
           - core/server/services/member-welcome-emails/member-welcome-email-renderer.ts
         tests:
@@ -1689,7 +1689,7 @@ services:
       reviewedAt: f276513ba32b7114fd5cc4f7b02d3f82c0c31e3e
       sources:
         - core/server/services/email-suppression-list/service.js
-        - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+        - core/server/services/email-suppression-list/stored-email-suppression-list.js
         - core/server/services/members/api.js
         - core/server/services/email-analytics/index.ts
         - core/boot.js
@@ -1712,7 +1712,7 @@ services:
         reviewedAt: 44ad405bff4a8700af2ed51f833ebc08d25dddff
         sources:
           - core/server/services/email-suppression-list/service.js
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/services/email-suppression-list/email-suppression-list.js
           - core/server/services/members/api.js
           - core/server/services/email-analytics/index.ts
@@ -1725,7 +1725,7 @@ services:
     contracts:
       exports:
         summary: >-
-          CommonJS root and service.js expose one MailgunEmailSuppressionList object with init,
+          CommonJS root and service.js expose one StoredEmailSuppressionList object with init,
           getSuppressionData, getBulkSuppressionData and three removal methods. Methods use their
           receiver; Suppression and apiClient are mutable public fields. The deep helper exports
           EmailSuppressionData and EmailSuppressedEvent; members imports the latter directly.
@@ -1737,13 +1737,13 @@ services:
         sources:
           - core/server/services/email-suppression-list/index.js
           - core/server/services/email-suppression-list/service.js
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/services/email-suppression-list/email-suppression-list.js
           - core/server/services/members/members-api/members-api.js
         tests:
           - test/unit/server/services/email-suppression-list/email-suppression-list.test.ts
           - test/unit/server/services/email-suppression-list/index.test.ts
-          - test/unit/server/services/email-suppression-list/mailgun-email-suppression-list.test.ts
+          - test/unit/server/services/email-suppression-list/stored-email-suppression-list.test.ts
           - test/e2e-api/members/member-projection.test.ts
       construction:
         summary: >-
@@ -1756,11 +1756,11 @@ services:
           provider tests pin init's model replacement.
         sources:
           - core/server/services/email-suppression-list/service.js
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/lib/mailgun/mailgun-client.js
         tests:
           - test/unit/server/services/email-suppression-list/index.test.ts
-          - test/unit/server/services/email-suppression-list/mailgun-email-suppression-list.test.ts
+          - test/unit/server/services/email-suppression-list/stored-email-suppression-list.test.ts
       consumers:
         summary: >-
           Members retains the root in its BREAD and account services: reads/browse attach local
@@ -1785,7 +1785,7 @@ services:
           - core/server/services/email-service/newsletter-email-event-storage.js
           - core/server/services/email-service/email-event-processor.js
         tests:
-          - test/integration/services/mailgun-email-suppression-list.test.js
+          - test/integration/services/stored-email-suppression-list.test.js
           - test/unit/boot/init-services.test.ts
           - test/e2e-api/admin/members.test.js
           - test/e2e-api/members/member-projection.test.ts
@@ -1803,11 +1803,11 @@ services:
           subscription failure is not characterized.
         sources:
           - core/boot.js
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/services/members/service.js
           - core/server/services/email-analytics/index.ts
         tests:
-          - test/integration/services/mailgun-email-suppression-list.test.js
+          - test/integration/services/stored-email-suppression-list.test.js
           - test/unit/server/services/email-suppression-list/index.test.ts
           - test/unit/boot/init-services.test.ts
       lifetime:
@@ -1821,12 +1821,12 @@ services:
           the current model; the duplicate-row integration case proves member disabling.
         sources:
           - core/server/services/email-suppression-list/service.js
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/models/suppression.js
           - core/server/data/schema/schema.ts
         tests:
-          - test/integration/services/mailgun-email-suppression-list.test.js
-          - test/unit/server/services/email-suppression-list/mailgun-email-suppression-list.test.ts
+          - test/integration/services/stored-email-suppression-list.test.js
+          - test/unit/server/services/email-suppression-list/stored-email-suppression-list.test.ts
       configuration:
         summary: >-
           Reads use local suppression rows and need no provider config. MailgunClient rereads
@@ -1840,13 +1840,13 @@ services:
           domain. Configuration changes between the three awaited provider calls are untested.
         sources:
           - core/server/services/email-suppression-list/service.js
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/lib/mailgun/mailgun-client.js
           - core/shared/config/validated.ts
         tests:
           - test/unit/server/lib/mailgun/mailgun-client.test.js
           - test/unit/server/services/email-suppression-list/index.test.ts
-          - test/unit/server/services/email-suppression-list/mailgun-email-suppression-list.test.ts
+          - test/unit/server/services/email-suppression-list/stored-email-suppression-list.test.ts
       resources:
         summary: >-
           The root owns two shared DomainEvents subscriptions per init and borrows the shared
@@ -1857,13 +1857,13 @@ services:
           Suppression persistence and member disabling are separate writes with no shared
           transaction. Integration tests explicitly settle events, not production shutdown.
         sources:
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/lib/mailgun/mailgun-client.js
           - core/server/services/members/members-api/members-api.js
           - core/server/ghost-server.ts
           - package.json
         tests:
-          - test/integration/services/mailgun-email-suppression-list.test.js
+          - test/integration/services/stored-email-suppression-list.test.js
       failures:
         summary: >-
           Reads log query/mapping failures and return unsuppressed; one bulk failure defaults
@@ -1880,13 +1880,13 @@ services:
           unconfigured and failed deletions. Integration covers accepted/ignored events and
           duplicate-row recovery; Admin's failure test stubs the root false result.
         sources:
-          - core/server/services/email-suppression-list/mailgun-email-suppression-list.js
+          - core/server/services/email-suppression-list/stored-email-suppression-list.js
           - core/server/lib/mailgun/mailgun-client.js
           - core/server/services/members/account-service.ts
           - core/server/api/endpoints/members.js
         tests:
-          - test/integration/services/mailgun-email-suppression-list.test.js
-          - test/unit/server/services/email-suppression-list/mailgun-email-suppression-list.test.ts
+          - test/integration/services/stored-email-suppression-list.test.js
+          - test/unit/server/services/email-suppression-list/stored-email-suppression-list.test.ts
           - test/e2e-api/admin/members.test.js
     unverified: []
     blockers:
