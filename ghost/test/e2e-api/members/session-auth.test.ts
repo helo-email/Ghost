@@ -69,9 +69,10 @@ describe('Members API session authentication', function () {
         // No email was really sent, and nothing here is about which one it was.
         emailId: null,
         emailRecipientId: null,
-        // Ghost suppresses an address on a permanent failure and ignores the rest,
-        // so a code it acts on is the situation this is setting up.
         error: { message: 'Recipient address rejected', code: 607 },
+        // Ghost suppresses an address when the provider reports it dropped the
+        // message as suppressed, so that is the situation this is setting up.
+        suppressed: true,
       }),
     );
     await DomainEvents.allSettled();
