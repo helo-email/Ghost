@@ -1,4 +1,5 @@
 import { type Condition, builder as f } from '../../lib/filters';
+import type { EmailProvider } from '../../lib/email-providers/provider';
 
 type ConfigService = {
   get: (key: string) => string | undefined;
@@ -32,11 +33,18 @@ const DefaultWarmupOptions: WarmupVolumeOptions = {
 export class DomainWarmingService {
   #emailModel: EmailModel;
   #config: ConfigService;
+  #emailProvider: Pick<EmailProvider, 'capabilities'>;
   #warmupConfig: WarmupVolumeOptions;
 
-  constructor(dependencies: { models: { Email: EmailModel }; config: ConfigService }) {
+  constructor(dependencies: {
+    models: { Email: EmailModel };
+    config: ConfigService;
+    /** Warming sends part of each newsletter from the fallback domain, which the provider must allow */
+    emailProvider: Pick<EmailProvider, 'capabilities'>;
+  }) {
     this.#emailModel = dependencies.models.Email;
     this.#config = dependencies.config;
+    this.#emailProvider = dependencies.emailProvider;
 
     this.#warmupConfig = DefaultWarmupOptions;
   }
@@ -45,6 +53,9 @@ export class DomainWarmingService {
    * @returns Whether the domain warming feature is enabled
    */
   isEnabled(): boolean {
+    if (!this.#emailProvider.capabilities.fallbackDomain) {
+      return false;
+    }
     const fallbackDomain = this.#config.get('hostSettings:managedEmail:fallbackDomain');
     const fallbackAddress = this.#config.get('hostSettings:managedEmail:fallbackAddress');
 

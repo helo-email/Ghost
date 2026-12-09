@@ -10,7 +10,8 @@ export type EmailProviderFailure = 'transient' | 'permanent' | 'outcome-unknown'
 
 /**
  * Why a provider didn't accept a send. Callers branch on `failure`, never on which provider
- * failed. It never carries the request payload, which holds member data.
+ * failed. `errorDetails` is the provider's own diagnostics, which a failed newsletter batch saves
+ * as its `error_data`.
  */
 export class EmailProviderError extends errors.EmailError {
   readonly provider: EmailProviderName;
@@ -26,6 +27,7 @@ export class EmailProviderError extends errors.EmailError {
     providerCode,
     context,
     help,
+    errorDetails,
     err,
   }: {
     provider: EmailProviderName;
@@ -35,6 +37,8 @@ export class EmailProviderError extends errors.EmailError {
     providerCode: string | null;
     context?: string;
     help?: string;
+    /** JSON. Mailgun's still holds the request it refused; see the Mailgun sender */
+    errorDetails?: string;
     err?: Error;
   }) {
     super({
@@ -42,6 +46,7 @@ export class EmailProviderError extends errors.EmailError {
       statusCode: statusCode ?? undefined,
       context,
       help,
+      errorDetails,
       err,
       code: 'BULK_EMAIL_SEND_FAILED',
     });

@@ -1829,14 +1829,21 @@ describe('Email renderer', function () {
           {},
         );
         const member = { name, email: 'reader@example.com', uuid: 'member-uuid', status: 'free' };
-        const MailgunEmailProvider = require('../../../../../core/server/services/email-service/mailgun-email-provider');
+        const {
+          createMailgunSender,
+        } = require('../../../../../core/server/lib/email-providers/mailgun/mailgun-sender');
         const send = sinon.stub().resolves({ id: 'test-message' });
-        const provider = new MailgunEmailProvider({
-          mailgunClient: { send },
+        const provider = createMailgunSender({
+          mailgunClient: { send, isConfigured: () => true, getBatchSize: () => 1000 },
           config: { get: () => undefined },
+          recipientVerificationError: () => new Error('unexpected'),
         });
-        await provider.send(
+        await provider.sendBatch(
           {
+            emailId: null,
+            from: 'site@example.com',
+            replyTo: null,
+            subject: 'Hello',
             html: response.html,
             plaintext: response.plaintext,
             replacementDefinitions: response.replacements,

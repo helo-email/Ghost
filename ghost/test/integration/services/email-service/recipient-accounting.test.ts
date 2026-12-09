@@ -8,6 +8,8 @@ import { emailTracking } from '../../../../core/server/services/email-service/tr
 import { tracer } from '../../../../core/server/lib/tracing';
 import { segmentSlugsIn } from '../../../../core/server/services/segments/expansion';
 import { recipientVerificationError } from '../../../../core/server/services/email-service/recipient-accounting';
+import { createMailgunSender } from '../../../../core/server/lib/email-providers/mailgun/mailgun-sender';
+import type { MailgunApiClient } from '../../../../core/server/lib/email-providers/mailgun/mailgun-api';
 import { SendingStatusService } from '../../../../core/server/services/email-service/sending-status-service';
 
 const { parseCondition } = require('../../../../core/server/lib/filters');
@@ -18,7 +20,6 @@ const db: { knex: Knex } = require('../../../../core/server/data/db');
 const dbUtils = require('../../../utils/db-utils');
 const BatchSendingService = require('../../../../core/server/services/email-service/batch-sending-service');
 const SendingService = require('../../../../core/server/services/email-service/sending-service');
-const MailgunEmailProvider = require('../../../../core/server/services/email-service/mailgun-email-provider');
 
 // The legacy Bookshelf models are untyped; keep that boundary separate from the test fixtures.
 type Email = InstanceType<typeof models.Email>;
@@ -79,9 +80,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
   let renderer: { getSegments: sinon.SinonStub };
   let segmenter: { getMemberFilterForSegment: sinon.SinonStub };
   let sender: {
+    capabilities: { scheduledDelivery: boolean };
     getMaximumRecipients: () => number;
     getTargetDeliveryWindow: () => number;
-    send: sinon.SinonStub;
+    sendBatch: sinon.SinonStub;
   };
 
   beforeAll(async function () {
@@ -117,9 +119,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     });
     sentry = { captureException: sinon.stub(), captureMessage: sinon.stub() };
     sender = {
+      capabilities: { scheduledDelivery: true },
       getMaximumRecipients: () => 2,
       getTargetDeliveryWindow: () => 0,
-      send: sinon.stub().resolves({ id: 'accepted' }),
+      sendBatch: sinon.stub().resolves({ messageId: 'accepted', providerBatchId: null }),
     };
     renderer = { getSegments: sinon.stub().resolves([null]) };
     segmenter = {
@@ -209,12 +212,17 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
   }
 
   function useRealMailgunProvider() {
-    const client = { send: sinon.stub().resolves({ id: '<accepted>' }) };
-    const provider = new MailgunEmailProvider({
-      mailgunClient: client,
+    const client = {
+      isConfigured: () => true,
+      getBatchSize: () => 1000,
+      send: sinon.stub().resolves({ id: '<accepted>' }),
+    };
+    const provider = createMailgunSender({
+      mailgunClient: client as unknown as MailgunApiClient,
       config: { get: () => undefined },
+      recipientVerificationError,
     });
-    sender.send.callsFake(provider.send.bind(provider));
+    sender.sendBatch.callsFake(provider.sendBatch);
     return client;
   }
 
@@ -279,7 +287,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       assert.ok(email.get('prepared_at'));
       if (emptyAudience) {
         assert.deepEqual(await service.getBatches(email), []);
-        sinon.assert.notCalled(sender.send);
+        sinon.assert.notCalled(sender.sendBatch);
       } else {
         sinon.assert.calledOnce(sentry.captureMessage);
       }
@@ -331,7 +339,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     assert.equal(email.get('prepared_at'), null);
     assert.equal((await service.getBatches(email)).length, 1);
     assert.equal((await db.knex('email_recipients').where({ email_id: email.id })).length, 2);
-    sinon.assert.notCalled(sender.send);
+    sinon.assert.notCalled(sender.sendBatch);
   });
 
   it('rolls back the retry claim when refreshing the saved email fails', async function () {
@@ -383,7 +391,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       assert.equal(details.count_mismatch, true);
       return true;
     });
-    sinon.assert.notCalled(sender.send);
+    sinon.assert.notCalled(sender.sendBatch);
   });
 
   it('lets only one of two concurrent email jobs build the recipient set', async function () {
@@ -397,7 +405,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     assert.equal(email.get('candidate_count'), 4);
     assert.equal((await service.getBatches(email)).length, 3);
     assert.equal((await db.knex('email_recipients').where({ email_id: email.id })).length, 4);
-    const sentIds = sender.send
+    const sentIds = sender.sendBatch
       .getCalls()
       .flatMap((call) =>
         call.args[0].recipients.map((recipient: { email: string }) => recipient.email),
@@ -464,7 +472,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     assert.equal(email.get('status'), 'pending');
     assert.equal(email.get('prepared_at'), null);
     assert.equal(partialIds.length, 1);
-    sinon.assert.notCalled(sender.send);
+    sinon.assert.notCalled(sender.sendBatch);
 
     const restarted = createService();
     await restarted.emailJob({ emailId: email.id });
@@ -474,7 +482,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     assert.equal(email.get('candidate_count'), 4);
     const batches = await restarted.getBatches(email);
     assert.ok(batches.every((batch) => !partialIds.includes(batch.id)));
-    const sentIds = sender.send
+    const sentIds = sender.sendBatch
       .getCalls()
       .flatMap((call) =>
         call.args[0].recipients.map((recipient: { email: string }) => recipient.email),
@@ -495,9 +503,9 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       .select('id', 'batch_id', 'member_id', 'member_uuid', 'member_email')
       .where({ email_id: email.id })
       .orderBy('id');
-    sender.send.callsFake(async () => {
+    sender.sendBatch.callsFake(async () => {
       service.onPreStop();
-      return { id: 'accepted-before-shutdown' };
+      return { messageId: 'accepted-before-shutdown', providerBatchId: null };
     });
     await service.emailJob({ emailId: email.id });
     await service.onShutdown();
@@ -508,7 +516,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     assert.ok(stopped.some((batch) => batch.get('status') === 'pending'));
     assert.ok(stopped.every((batch) => batch.get('status') !== 'submitting'));
 
-    sender.send.resolves({ id: 'accepted-after-restart' });
+    sender.sendBatch.resolves({ messageId: 'accepted-after-restart', providerBatchId: null });
     segmenter.getMemberFilterForSegment.throws(
       new Error('Frozen recipients must not be swept again'),
     );
@@ -528,7 +536,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
         .orderBy('id'),
       rowsBefore,
     );
-    const sentIds = sender.send
+    const sentIds = sender.sendBatch
       .getCalls()
       .flatMap((call) =>
         call.args[0].recipients.map((recipient: { email: string }) => recipient.email),
@@ -636,7 +644,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
 
   it('fails the email on persisted verification failures during shutdown with unstarted batches', async function () {
     const batches = await service.createBatches(data);
-    sender.send.onFirstCall().callsFake(async () => {
+    sender.sendBatch.onFirstCall().callsFake(async () => {
       service.onPreStop();
       throw recipientVerificationError(email.id, 'provider_payload_count');
     });
@@ -755,7 +763,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
   it('rejects changed candidate totals while every submitted batch remains internally consistent', async function () {
     const batches = await service.createBatches(data);
     await service.sendBatches({ ...data, batches });
-    sender.send.resetHistory();
+    sender.sendBatch.resetHistory();
     await email.save({ candidate_count: 5 }, { patch: true });
     await assert.rejects(
       service.sendBatches({ ...data, batches: await service.getBatches(email) }),
@@ -767,7 +775,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
         return true;
       },
     );
-    sinon.assert.notCalled(sender.send);
+    sinon.assert.notCalled(sender.sendBatch);
   });
 
   it('preserves a verified batch failure when another batch has an uncertain submission', async function () {
@@ -1209,7 +1217,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     await assert.rejects(service.sendEmail(email), {
       code: 'BULK_EMAIL_RECIPIENT_VERIFICATION_FAILED',
     });
-    sinon.assert.notCalled(sender.send);
+    sinon.assert.notCalled(sender.sendBatch);
   });
 
   it('rejects batches that become newer than preparation during submission', async function () {
@@ -1333,7 +1341,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
         assert.equal(details.reason, 'cross_email_recipient');
         return true;
       });
-      sinon.assert.notCalled(sender.send);
+      sinon.assert.notCalled(sender.sendBatch);
     });
   }
 
@@ -1381,7 +1389,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     const response = mapBatch(excludedBatch, { options: {} });
     assert.equal(response.status, 'submitted');
     assert.equal(response.mailgun_message_id, null);
-    sinon.assert.calledTwice(sender.send);
+    sinon.assert.calledTwice(sender.sendBatch);
   });
 
   for (const excludedCount of [1, 4]) {
@@ -1407,7 +1415,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       // A retry returns the email to pending before dispatching its send job.
       await email.save({ status: 'pending' }, { patch: true });
       sinon.stub(models.Member, 'findPage').throws(new Error('Audience must stay frozen'));
-      sender.send.resetHistory();
+      sender.sendBatch.resetHistory();
       await service.emailJob({ emailId: email.id });
       await email.refresh();
       assert.equal(email.get('status'), 'submitted');
@@ -1416,7 +1424,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
         (await service.getBatches(email)).map((batch) => batch.id),
         batches.map((batch) => batch.id),
       );
-      sinon.assert.notCalled(sender.send);
+      sinon.assert.notCalled(sender.sendBatch);
     });
   }
 
@@ -1544,7 +1552,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       .knex('email_recipients')
       .where({ batch_id: excludedBatch.id })
       .update({ member_email: 'invalid-email' });
-    sender.send.rejects(new Error('Provider unavailable'));
+    sender.sendBatch.rejects(new Error('Provider unavailable'));
     sinon.stub(service, 'retryDb').callsFake(async (operation) => operation());
     await runEmailJob(batches);
     await excludedBatch.refresh();
@@ -1591,7 +1599,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     sinon.assert.neverCalledWithMatch(logging.error, {
       event: { name: 'email.recipient_count.mismatch' },
     });
-    sinon.assert.calledTwice(sender.send);
+    sinon.assert.calledTwice(sender.sendBatch);
   });
 
   it('rejects inconsistent persisted submission counts even when all batches are submitted', async function () {
@@ -1608,7 +1616,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
         code: 'BULK_EMAIL_RECIPIENT_VERIFICATION_FAILED',
       },
     );
-    sinon.assert.callCount(sender.send, 3);
+    sinon.assert.callCount(sender.sendBatch, 3);
     sinon.assert.calledWithMatch(logging.error, {
       event: { name: 'email.recipient_count.mismatch' },
       code: 'BULK_EMAIL_RECIPIENT_VERIFICATION_FAILED',
@@ -1645,7 +1653,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
 
   it('keeps ordinary provider failures retry-oriented', async function () {
     const batches = await service.createBatches(data);
-    sender.send.rejects(new Error('Provider unavailable'));
+    sender.sendBatch.rejects(new Error('Provider unavailable'));
     await runEmailJob(batches);
     await email.refresh();
     assert.equal(email.get('status'), 'failed');
@@ -1665,7 +1673,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     assert.equal(email.get('status'), 'submitted');
     assert.equal(email.get('candidate_count'), 0);
     assert.equal(email.get('email_count'), 0);
-    sinon.assert.notCalled(sender.send);
+    sinon.assert.notCalled(sender.sendBatch);
   });
 
   it('does not complete preparation when persisted recipients are missing', async function () {
@@ -1940,11 +1948,11 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     await assert.rejects(service.sendBatches({ ...data, batches }), {
       code: 'BULK_EMAIL_SUBMISSION_UNCERTAIN',
     });
-    assert.equal(sender.send.callCount, 3);
+    assert.equal(sender.sendBatch.callCount, 3);
     const persisted = await service.getBatches(email);
     assert.ok(persisted.every((batch) => batch.get('status') === 'submitting'));
     await assert.rejects(service.sendBatches({ ...data, batches: persisted }));
-    assert.equal(sender.send.callCount, 3);
+    assert.equal(sender.sendBatch.callCount, 3);
   });
 
   it('rolls back a lock-wait timeout before reading the original committed batch', async function () {

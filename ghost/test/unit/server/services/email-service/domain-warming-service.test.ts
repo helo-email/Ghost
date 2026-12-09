@@ -1,6 +1,7 @@
 import { createModelClass } from './utils';
 import { DomainWarmingService } from '../../../../../core/server/services/email-service/domain-warming-service';
 import { parseFilter } from '../../../../../core/server/lib/filters';
+import type { EmailProviderCapabilities } from '../../../../../core/server/lib/email-providers/provider';
 import sinon from 'sinon';
 import assert from 'assert/strict';
 
@@ -14,8 +15,17 @@ describe('Domain Warming Service', function () {
         findPage: sinon.SinonStub | (() => Promise<any>);
       };
   let clock: sinon.SinonFakeTimers;
+  let emailProvider: { capabilities: EmailProviderCapabilities };
 
   beforeEach(function () {
+    emailProvider = {
+      capabilities: {
+        fallbackDomain: true,
+        scheduledDelivery: true,
+        removableSuppressions: new Set(),
+        eventConsistencyWindowMs: 30 * 60 * 1000,
+      },
+    };
     config = {
       get: sinon.stub().returns(undefined),
     };
@@ -38,6 +48,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
       assert.ok(service);
     });
@@ -52,6 +63,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = service.isEnabled();
@@ -66,6 +78,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = service.isEnabled();
@@ -82,10 +95,33 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = service.isEnabled();
       assert.equal(result, true);
+    });
+
+    it('should return false when the email provider cannot send from a fallback domain', function () {
+      config.get
+        .withArgs('hostSettings:managedEmail:fallbackDomain')
+        .returns('fallback.example.com');
+      config.get
+        .withArgs('hostSettings:managedEmail:fallbackAddress')
+        .returns('noreply@fallback.com');
+      emailProvider = {
+        capabilities: {
+          ...emailProvider.capabilities,
+          fallbackDomain: false,
+        },
+      };
+      const service = new DomainWarmingService({
+        models: { Email },
+        config,
+        emailProvider,
+      });
+
+      assert.equal(service.isEnabled(), false);
     });
   });
 
@@ -105,6 +141,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(1000);
@@ -124,6 +161,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(1000);
@@ -144,6 +182,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       // emailCount=1000 should be less than the calculated limit at day 21
@@ -165,6 +204,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(5000);
@@ -185,6 +225,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(1000);
@@ -204,6 +245,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(1000);
@@ -219,6 +261,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       await service.getWarmupLimit(1000);
@@ -260,6 +303,7 @@ describe('Domain Warming Service', function () {
         const service = new DomainWarmingService({
           models: { Email: EmailModel },
           config,
+          emailProvider,
         });
 
         const result = await service.getWarmupLimit(10000000);
@@ -285,6 +329,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(1000000);
@@ -305,6 +350,7 @@ describe('Domain Warming Service', function () {
       const service = new DomainWarmingService({
         models: { Email },
         config,
+        emailProvider,
       });
 
       const result = await service.getWarmupLimit(1000000);

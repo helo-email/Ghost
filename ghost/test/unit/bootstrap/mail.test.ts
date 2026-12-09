@@ -136,10 +136,10 @@ describe('Bootstrap mail dependencies', function () {
       replacements: [],
     });
     sandbox.stub(renderer, 'getSubject').returns('Hello');
-    const send = sandbox.stub().resolves({ id: 'message-id' });
+    const send = sandbox.stub().resolves({ messageId: 'message-id', providerBatchId: null });
     const sender = new SendingService({
       emailRenderer: renderer,
-      emailProvider: { send },
+      emailProvider: { sendBatch: send },
       senderPolicy: policy,
     });
     const fields: Record<string, string> = {

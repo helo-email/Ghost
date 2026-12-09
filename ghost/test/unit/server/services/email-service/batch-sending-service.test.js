@@ -1200,7 +1200,7 @@ describe('Batch Sending Service', function () {
         models: { EmailRecipient },
         sendingService: sender,
         BEFORE_RETRY_CONFIG: { maxRetries: 0, sleep: 0 },
-        MAILGUN_API_RETRY_CONFIG: { maxRetries: 1, sleep: 0 },
+        PROVIDER_API_RETRY_CONFIG: { maxRetries: 1, sleep: 0 },
       });
       sinon.stub(service, 'updateStatusLock').resolves(batch);
       assert.equal(
@@ -1224,9 +1224,9 @@ describe('Batch Sending Service', function () {
         sinon.stub(EmailRecipient, 'findAll').resolves(recipients);
         const provider = {
           getMaximumRecipients: () => 5,
-          send: sinon.stub().resolves({ id: 'accepted' }),
+          sendBatch: sinon.stub().resolves({ messageId: 'accepted', providerBatchId: null }),
         };
-        provider.send.onFirstCall().rejects(new Error('Response lost'));
+        provider.sendBatch.onFirstCall().rejects(new Error('Response lost'));
         const renderer = {
           renderBody: sinon
             .stub()
@@ -1248,7 +1248,7 @@ describe('Batch Sending Service', function () {
             senderPolicy: {},
           }),
           BEFORE_RETRY_CONFIG: { maxRetries: 1, sleep: 0 },
-          MAILGUN_API_RETRY_CONFIG: { maxRetries: 1, sleep: 0 },
+          PROVIDER_API_RETRY_CONFIG: { maxRetries: 1, sleep: 0 },
         });
         sinon.stub(service, 'updateStatusLock').resolves(batch);
         const save = sinon.spy(batch, 'save');
@@ -1261,8 +1261,8 @@ describe('Batch Sending Service', function () {
           }),
           true,
         );
-        sinon.assert.calledTwice(provider.send);
-        assert.equal(provider.send.firstCall.args[0], provider.send.secondCall.args[0]);
+        sinon.assert.calledTwice(provider.sendBatch);
+        assert.equal(provider.sendBatch.firstCall.args[0], provider.sendBatch.secondCall.args[0]);
         sinon.assert.callCount(renderer.renderBody, renderFails ? 2 : 1);
         sinon.assert.calledWithMatch(save, {
           status: 'submitted',
@@ -1504,7 +1504,7 @@ describe('Batch Sending Service', function () {
       const service = new BatchSendingService({
         models: { EmailBatch, EmailRecipient },
         sendingService,
-        MAILGUN_API_RETRY_CONFIG: {
+        PROVIDER_API_RETRY_CONFIG: {
           sleep: 10,
           maxRetries: 5,
         },
@@ -1549,7 +1549,7 @@ describe('Batch Sending Service', function () {
         sentry: {
           captureException,
         },
-        MAILGUN_API_RETRY_CONFIG: {
+        PROVIDER_API_RETRY_CONFIG: {
           maxRetries: 0,
         },
       });
@@ -1609,7 +1609,7 @@ describe('Batch Sending Service', function () {
         sentry: {
           captureException,
         },
-        MAILGUN_API_RETRY_CONFIG: {
+        PROVIDER_API_RETRY_CONFIG: {
           maxRetries: 0,
         },
       });

@@ -40,7 +40,7 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
       response = await options.mailgunClient.send(message, recipientData, []);
     } catch (err) {
       if (isMailgunRejection(err)) {
-        throw providerError(err.error);
+        throw providerError(err);
       }
       throw unexpectedError(err);
     }
@@ -277,18 +277,25 @@ export function failureForStatus(statusCode: number | null): EmailProviderFailur
   return 'permanent';
 }
 
-/** Leaves out the request, which holds every recipient's address and values */
-function providerError(error: MailgunApiError): EmailProviderError {
-  const statusCode = responseStatus(error);
-  const details = typeof error.details === 'string' ? error.details : null;
+/**
+ * Keeps the status, context and details Ghost has always saved for a refused Mailgun request. The
+ * status is the one mailgun.js reported, even for a request that got no response, while `failure`
+ * goes by the response Mailgun actually gave.
+ *
+ * The details still hold the refused request, which holds every recipient's address and values,
+ * because a failed newsletter batch has always saved them as its `error_data`.
+ */
+function providerError({ error, messageData }: MailgunRejection): EmailProviderError {
+  const reportedStatus = typeof error.status === 'number' ? error.status : null;
   return new EmailProviderError({
     provider: 'mailgun',
-    failure: failureForStatus(statusCode),
+    failure: failureForStatus(responseStatus(error)),
     message: errorMessage(error),
-    statusCode,
+    statusCode: reportedStatus,
     providerCode: null,
-    context: `Mailgun Error ${statusCode ?? 'without a response'}${details ? `: ${details}` : ''}`,
+    context: `Mailgun Error ${error.status}: ${error.details}`,
     help: HELP_URL,
+    errorDetails: JSON.stringify({ error, messageData }),
   });
 }
 
@@ -337,7 +344,10 @@ function assertAtMost(count: number, maximum: number) {
   }
 }
 
-function isMailgunRejection(err: unknown): err is { error: MailgunApiError } {
+/** What `MailgunClient.send` rejects with when Mailgun refuses a request */
+type MailgunRejection = { error: MailgunApiError; messageData: unknown };
+
+function isMailgunRejection(err: unknown): err is MailgunRejection {
   return (
     typeof err === 'object' &&
     err !== null &&

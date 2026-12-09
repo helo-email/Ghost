@@ -212,11 +212,6 @@
   {
     "rule": "service-dependencies",
     "from": "ghost/core/server/services/email-service/email-service-wrapper.js",
-    "to": "ghost/core/server/lib/mailgun/mailgun-client.js"
-  },
-  {
-    "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-service/email-service-wrapper.js",
     "to": "ghost/core/server/models/index.js"
   },
   {
@@ -287,11 +282,6 @@
   {
     "rule": "service-dependencies",
     "from": "ghost/core/server/services/email-service/email-service.js",
-    "to": "@tryghost/logging"
-  },
-  {
-    "rule": "service-dependencies",
-    "from": "ghost/core/server/services/email-service/mailgun-email-provider.js",
     "to": "@tryghost/logging"
   },
   {

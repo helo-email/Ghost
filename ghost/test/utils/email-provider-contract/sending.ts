@@ -260,7 +260,10 @@ export function describeSendingTests({ describe, it, withHarness }: ContractTest
             clickTrackingEnabled: false,
           }),
           (err: unknown) => {
-            const serialized = JSON.stringify(err, Object.getOwnPropertyNames(err));
+            const checked = Object.getOwnPropertyNames(err).filter(
+              (name) => !(harness.errorDetailsHoldRequest && name === 'errorDetails'),
+            );
+            const serialized = JSON.stringify(err, checked);
             assert.ok(!serialized.includes(ADA.email));
             assert.ok(!serialized.includes(ADA.uuid));
             return true;

@@ -39,6 +39,12 @@ export type ProviderHarness = {
   failNextSuppressionRequest(): void;
   /** Makes these events available from the provider's event API */
   publishEvents(events: ReadonlyArray<PublishedEvent>): void;
+  /**
+   * Set for Mailgun only. Its error details still hold the request it refused, which Ghost has
+   * always saved as a failed newsletter batch's `error_data`. The rest of its error must still be
+   * free of recipient data. Remove once Mailgun's details drop the request
+   */
+  readonly errorDetailsHoldRequest?: true;
   close(): Promise<void>;
 };
 

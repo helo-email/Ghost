@@ -133,6 +133,7 @@ export function createMailgunHarness({ configured }: { configured: boolean }): P
     publishEvents: (events) => {
       published.push(...events);
     },
+    errorDetailsHoldRequest: true,
     close: async () => {
       nock.cleanAll();
       nock.enableNetConnect();

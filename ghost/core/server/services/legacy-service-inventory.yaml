@@ -1356,7 +1356,7 @@ services:
         sources:
           - core/server/services/email-service/email-service-wrapper.js
           - core/server/services/email-service/email-renderer.js
-          - core/server/services/email-service/mailgun-email-provider.js
+          - core/server/services/email-provider/index.ts
           - core/server/services/email-service/email-event-processor.js
           - core/server/services/email-analytics/index.ts
           - core/server/services/email-analytics/jobs/index.js
@@ -1397,8 +1397,8 @@ services:
           - test/unit/server/services/email-service/email-service-wrapper.test.js
       construction:
         summary: >-
-          Root evaluation creates the wrapper; first init requires jobsService and builds
-          Mailgun client/provider, translation, renderer, sender, segmenter, warming, batch
+          Root evaluation creates the wrapper; first init requires jobsService and boot's email
+          provider, and builds translation, renderer, sender, segmenter, warming, batch
           sender, status service, EmailService and controller; EmailService retains that status
           service for retry eligibility reads. It captures members.api.members,
           members.verificationTrigger, the sender policy, attribution and feedback instances;
@@ -1517,7 +1517,9 @@ services:
           default in development/test. Retained config/settings facades are read per operation
           for Mailgun credentials, batch size/window/tag/message IDs, warming, recovery age,
           verification message and rendering settings. Configured Mailgun overrides settings;
-          each request creates an SDK client with a 60-second timeout. Locale edits request
+          each request creates an SDK client with a 60-second timeout. Warming applies only when
+          the provider can send from a fallback domain, and the delivery window only when it can
+          schedule delivery. Locale edits request
           translation changes without awaiting them; renderer helpers retain that translation
           function while reading locale/timezone/settings later. Preflight counts the audience
           and warming allocation before publication. createEmail requires matching newsletter/
@@ -1535,13 +1537,13 @@ services:
           - core/server/services/email-service/helpers/register-helpers.js
           - core/server/services/email-service/batch-sending-service.js
           - core/server/services/email-service/domain-warming-service.ts
-          - core/server/services/email-service/mailgun-email-provider.js
+          - core/server/lib/email-providers/mailgun/mailgun-sender.ts
           - core/server/lib/mailgun/mailgun-client.js
         tests:
           - test/unit/server/services/email-service/recipient-preparation.test.ts
           - test/unit/server/services/email-service/domain-warming-service.test.ts
           - test/unit/server/services/email-service/email-service.test.js
-          - test/unit/server/services/email-service/mailgun-email-provider.test.js
+          - test/unit/server/lib/email-providers/mailgun/mailgun-email-provider.test.ts
           - test/e2e-api/admin/email-previews.test.js
       resources:
         summary: >-
@@ -1617,7 +1619,7 @@ services:
           - core/server/services/email-service/email-service.js
           - core/server/services/email-service/batch-sending-service.js
           - core/server/services/email-service/sending-service.js
-          - core/server/services/email-service/mailgun-email-provider.js
+          - core/server/lib/email-providers/mailgun/mailgun-sender.ts
           - core/server/services/email-service/email-renderer.js
           - core/server/services/email-service/email-event-processor.js
           - core/server/services/email-service/newsletter-email-event-storage.js
@@ -1626,7 +1628,7 @@ services:
           - test/unit/server/services/email-service/sending-status-service.test.ts
           - test/unit/server/services/email-service/email-service.test.js
           - test/unit/server/services/email-service/batch-sending-service.test.js
-          - test/unit/server/services/email-service/mailgun-email-provider.test.js
+          - test/unit/server/lib/email-providers/mailgun/mailgun-email-provider.test.ts
           - test/unit/server/services/email-service/email-renderer.test.js
           - test/integration/services/email-service/resume-interrupted-sends.test.js
           - test/integration/services/email-service/newsletter-email-event-storage.test.js

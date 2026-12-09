@@ -18,10 +18,7 @@ const {
  * @prop {Recipient[]} recipients
  * @prop {import("./email-renderer").ReplacementDefinition[]} replacementDefinitions
  *
- * @typedef {object} IEmailProviderService
- * @prop {(emailData: EmailData, options: EmailSendingOptions) => Promise<EmailProviderSuccessResponse>} send
- * @prop {() => number} getMaximumRecipients
- * @prop {() => number} getTargetDeliveryWindow
+ * @typedef {Pick<import('../../lib/email-providers/sending').EmailSender, 'capabilities' | 'getMaximumRecipients' | 'getTargetDeliveryWindow' | 'sendBatch'>} IEmailProviderService
  *
  * @typedef {object} Post
  * @typedef {object} Newsletter
@@ -103,11 +100,15 @@ class SendingService {
   }
 
   /**
-   * Returns the configured target delivery window in milliseconds
+   * Returns the configured target delivery window in milliseconds. A provider that can't take a
+   * delivery time sends every batch at once.
    *
    * @returns {number}
    */
   getTargetDeliveryWindow() {
+    if (!this.#emailProvider.capabilities.scheduledDelivery) {
+      return 0;
+    }
     return this.#emailProvider.getTargetDeliveryWindow();
   }
 
@@ -213,7 +214,11 @@ class SendingService {
         submissionExcludedCount: message.submissionExcludedCount,
       };
     }
-    const response = await this.#emailProvider.send(message.data, message.options);
+    logging.info(`Sending email to ${message.data.recipients.length} recipients`);
+    const startTime = Date.now();
+    const result = await this.#emailProvider.sendBatch(message.data, message.options);
+    logging.info(`Sent message (${Date.now() - startTime}ms)`);
+    const response = { id: result.messageId };
     if (message.submissionExcludedCount === undefined) {
       return response;
     }

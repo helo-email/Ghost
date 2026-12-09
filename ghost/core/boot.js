@@ -427,8 +427,8 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
   const { checkouts } = require('./server/services/stripe-checkout-config').default.service;
 
   // Initialize things that other services depend on first.
-  // Email analytics reads events, and the email suppression list removes suppressions, through
-  // the ready email provider.
+  // Newsletters send, email analytics reads events, and the email suppression list removes
+  // suppressions, through the ready email provider.
   const emailProvider = require('./server/services/email-provider').default;
   await emailProvider.init(site);
   const apiUrl = urlUtils.urlFor('api', { type: 'admin' }, true);
@@ -476,6 +476,7 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
     upgrades.init(site),
     slack.init(site),
     emailService.init({
+      emailProvider: emailProvider.service,
       ghostServer,
       jobsService,
       onAudiencePrepared: (postId, transacting) => postSegmentBindings.destroy(postId, transacting),

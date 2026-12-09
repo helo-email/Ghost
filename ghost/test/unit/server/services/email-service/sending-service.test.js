@@ -14,7 +14,8 @@ describe('Sending service', function () {
 
     beforeEach(function () {
       sendStub = sinon.stub().resolves({
-        id: 'provider-123',
+        messageId: 'provider-123',
+        providerBatchId: null,
       });
 
       replyTo = 'ghost+reply@example.com';
@@ -41,7 +42,7 @@ describe('Sending service', function () {
       };
 
       emailProvider = {
-        send: sendStub,
+        sendBatch: sendStub,
       };
 
       senderPolicy = {
@@ -730,6 +731,7 @@ describe('Sending service', function () {
   describe('getTargetDeliveryWindow', function () {
     it('returns the target delivery window of the email provider', function () {
       const emailProvider = {
+        capabilities: { scheduledDelivery: true },
         getTargetDeliveryWindow: sinon.stub().returns(0),
       };
       const sendingService = new SendingService({
@@ -737,6 +739,17 @@ describe('Sending service', function () {
       });
       assert.equal(sendingService.getTargetDeliveryWindow(), 0);
       sinon.assert.calledOnce(emailProvider.getTargetDeliveryWindow);
+    });
+
+    it('sends every batch at once when the provider cannot schedule delivery', function () {
+      const emailProvider = {
+        capabilities: { scheduledDelivery: false },
+        getTargetDeliveryWindow: sinon.stub().returns(10 * 60 * 1000),
+      };
+      const sendingService = new SendingService({
+        emailProvider,
+      });
+      assert.equal(sendingService.getTargetDeliveryWindow(), 0);
     });
   });
 });

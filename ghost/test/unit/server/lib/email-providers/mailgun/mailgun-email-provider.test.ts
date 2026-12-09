@@ -318,4 +318,87 @@ describe('Mailgun email provider', function () {
       ],
     );
   });
+
+  describe('a refused newsletter batch', function () {
+    /** Sends a one-recipient batch through a client that rejects the way `MailgunClient` does */
+    async function refusal(error: Record<string, unknown>) {
+      const mailgunClient = {
+        isConfigured: () => true,
+        getBatchSize: () => 1000,
+        send: async () => {
+          throw {
+            error,
+            messageData: { to: ['member@example.com'] },
+          };
+        },
+      } as unknown as MailgunApiClient;
+      const sender = createMailgunSender({
+        mailgunClient,
+        config: { get: () => undefined },
+        recipientVerificationError: () => new Error('unexpected'),
+      });
+      return sender
+        .sendBatch(
+          {
+            emailId: 'email-id',
+            from: 'site@example.com',
+            replyTo: null,
+            subject: 'Hello',
+            html: '<p>Hello</p>',
+            plaintext: 'Hello',
+            replacementDefinitions: [],
+            recipients: [
+              {
+                email: 'member@example.com',
+                replacements: [],
+              },
+            ],
+          },
+          {
+            openTrackingEnabled: false,
+            clickTrackingEnabled: false,
+          },
+        )
+        .then(
+          () => assert.fail('the batch should be refused'),
+          (err: unknown) => err as Record<string, unknown>,
+        );
+    }
+
+    it('keeps the status, message, context and details Ghost saves for the batch', async function () {
+      const err = await refusal({
+        status: 400,
+        message: 'Bad Request',
+        details: 'Invalid domain',
+      });
+
+      assert.equal(err.code, 'BULK_EMAIL_SEND_FAILED');
+      assert.equal(err.failure, 'permanent');
+      assert.equal(err.statusCode, 400);
+      assert.equal(err.message, 'Bad Request: Invalid domain');
+      assert.equal(err.context, 'Mailgun Error 400: Invalid domain');
+      assert.equal(
+        err.errorDetails,
+        JSON.stringify({
+          error: {
+            status: 400,
+            message: 'Bad Request',
+            details: 'Invalid domain',
+          },
+          messageData: { to: ['member@example.com'] },
+        }),
+      );
+    });
+
+    it("keeps mailgun.js's 400 for a request that got no response, which may have been accepted", async function () {
+      const err = await refusal({
+        status: 400,
+        message: 'ETIMEDOUT',
+        details: 'timeout of 60000ms exceeded',
+      });
+
+      assert.equal(err.failure, 'outcome-unknown');
+      assert.equal(err.statusCode, 400);
+    });
+  });
 });

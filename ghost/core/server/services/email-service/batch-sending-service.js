@@ -65,7 +65,7 @@ class BatchSendingService {
   // Retry database queries happening before sending the email
   #BEFORE_RETRY_CONFIG = { maxRetries: 10, maxTime: 10 * 60 * 1000, sleep: 2000 };
   #AFTER_RETRY_CONFIG = { maxRetries: 20, maxTime: 30 * 60 * 1000, sleep: 2000 };
-  #MAILGUN_API_RETRY_CONFIG = { sleep: 10 * 1000, maxRetries: 6 };
+  #PROVIDER_API_RETRY_CONFIG = { sleep: 10 * 1000, maxRetries: 6 };
 
   // The normal budgets (up to 30 minutes) outlive the container's grace period, so
   // retrying just holds a batch in `submitting` until the process is killed, turning a
@@ -93,7 +93,7 @@ class BatchSendingService {
    * @param {number} [dependencies.batchCreationConcurrency] Maximum active preparation pages
    * @param {object} [dependencies.BEFORE_RETRY_CONFIG]
    * @param {object} [dependencies.AFTER_RETRY_CONFIG]
-   * @param {object} [dependencies.MAILGUN_API_RETRY_CONFIG]
+   * @param {object} [dependencies.PROVIDER_API_RETRY_CONFIG]
    */
   constructor({
     emailRenderer,
@@ -111,7 +111,7 @@ class BatchSendingService {
     batchCreationConcurrency = 2,
     BEFORE_RETRY_CONFIG,
     AFTER_RETRY_CONFIG,
-    MAILGUN_API_RETRY_CONFIG,
+    PROVIDER_API_RETRY_CONFIG,
   }) {
     this.#emailRenderer = emailRenderer;
     this.#sendingService = sendingService;
@@ -145,11 +145,11 @@ class BatchSendingService {
       }
     }
 
-    if (MAILGUN_API_RETRY_CONFIG) {
-      this.#MAILGUN_API_RETRY_CONFIG = MAILGUN_API_RETRY_CONFIG;
+    if (PROVIDER_API_RETRY_CONFIG) {
+      this.#PROVIDER_API_RETRY_CONFIG = PROVIDER_API_RETRY_CONFIG;
     } else {
       if (process.env.NODE_ENV.startsWith('test') || process.env.NODE_ENV === 'development') {
-        this.#MAILGUN_API_RETRY_CONFIG = { maxRetries: 0 };
+        this.#PROVIDER_API_RETRY_CONFIG = { maxRetries: 0 };
       }
     }
   }
@@ -171,8 +171,8 @@ class BatchSendingService {
     return { ...this.#AFTER_RETRY_CONFIG, shutdownConfig: this.#SHUTDOWN_AFTER_RETRY_CONFIG };
   }
 
-  #getMailgunRetryConfig() {
-    return { ...this.#MAILGUN_API_RETRY_CONFIG, shutdownConfig: this.#SHUTDOWN_RETRY_CONFIG };
+  #getProviderRetryConfig() {
+    return { ...this.#PROVIDER_API_RETRY_CONFIG, shutdownConfig: this.#SHUTDOWN_RETRY_CONFIG };
   }
 
   /**
@@ -1287,7 +1287,7 @@ class BatchSendingService {
     // delayed job): if the original `created_at + targetDeliveryWindow` deadline has
     // passed, the function respreads remaining batches over a fresh window starting
     // now instead of returning undefined for every batch (which would dump every
-    // remaining batch into Mailgun in the same second and break the rate-spread).
+    // remaining batch into the provider in the same second and break the rate-spread).
     const targetDeliveryWindow = this.#sendingService.getTargetDeliveryWindow();
     const shouldApplyDeliveryTimes = targetDeliveryWindow !== undefined && targetDeliveryWindow > 0;
     const deliveryTimes = this.calculateDeliveryTimes(email, batches.length);
@@ -1672,7 +1672,7 @@ class BatchSendingService {
       submit = () => this.#sendingService.sendMessage(message);
     }
     return this.retryDb(submit, {
-      ...this.#getMailgunRetryConfig(),
+      ...this.#getProviderRetryConfig(),
       description: `Sending email batch ${batch.id} ${deliveryTime ? `with delivery time ${deliveryTime}` : ''}`,
     });
   }
@@ -1906,7 +1906,7 @@ class BatchSendingService {
 
       // Budget is only checked after a failure, so recursing always spends another
       // attempt first. Re-check here, or a shutdown that began during the backoff
-      // gets one more go — a fresh Mailgun send well into a shutdown.
+      // gets one more go — a fresh provider send well into a shutdown.
       const nextOptions = this.#resolveRetryOptions({
         ...options,
         retryCount: retryCount + 1,
@@ -1958,7 +1958,7 @@ class BatchSendingService {
     // If the original `created_at + targetDeliveryWindow` deadline has passed (resume
     // of an interrupted send, or a job that was delayed for any reason), respread
     // batches over a fresh window of the same size starting now. Otherwise a
-    // 50%-resumed 10-minute send would dump every remaining batch into Mailgun in
+    // 50%-resumed 10-minute send would dump every remaining batch into the provider in
     // the same second and defeat the rate-spread.
     if (now >= deadline) {
       const targetDeliveryWindow = this.#sendingService.getTargetDeliveryWindow();
