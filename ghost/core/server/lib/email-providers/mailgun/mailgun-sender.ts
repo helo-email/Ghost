@@ -42,7 +42,7 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
       if (isMailgunRejection(err)) {
         throw providerError(err.error);
       }
-      throw err;
+      throw unexpectedError(err);
     }
     if (response === null) {
       throw notConfiguredError();
@@ -123,6 +123,13 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
         },
         recipientData,
       );
+
+      // A response without an id, which Mailgun never sends, fails the batch as Ghost always has
+      if (response.id !== null && typeof response.id !== 'string') {
+        throw unexpectedError({
+          message: 'Mailgun accepted the batch without returning a message id',
+        });
+      }
 
       return {
         messageId: response.id === null ? null : normalizeMailgunMessageId(response.id),
@@ -274,16 +281,41 @@ export function failureForStatus(statusCode: number | null): EmailProviderFailur
 function providerError(error: MailgunApiError): EmailProviderError {
   const statusCode = responseStatus(error);
   const details = typeof error.details === 'string' ? error.details : null;
-  const message = `${typeof error.message === 'string' ? error.message : 'Mailgun Error'}${details ? `: ${details}` : ''}`;
   return new EmailProviderError({
     provider: 'mailgun',
     failure: failureForStatus(statusCode),
-    message: message.slice(0, 2000),
+    message: errorMessage(error),
     statusCode,
     providerCode: null,
     context: `Mailgun Error ${statusCode ?? 'without a response'}${details ? `: ${details}` : ''}`,
     help: HELP_URL,
   });
+}
+
+/**
+ * Something other than Mailgun refusing the request, such as the client failing on its own. Ghost
+ * has always saved these with the error's message, its context or "Mailgun Error", and no status.
+ * Whether the request reached Mailgun isn't known.
+ */
+function unexpectedError(err: unknown): EmailProviderError {
+  const error: { message?: unknown; details?: unknown; context?: unknown } =
+    typeof err === 'object' && err !== null ? err : {};
+  return new EmailProviderError({
+    provider: 'mailgun',
+    failure: 'outcome-unknown',
+    message: errorMessage(error),
+    statusCode: null,
+    providerCode: null,
+    context: typeof error.context === 'string' && error.context ? error.context : 'Mailgun Error',
+  });
+}
+
+/** The error's message and details, or "Mailgun Error" when it has no message */
+function errorMessage(error: { message?: unknown; details?: unknown }): string {
+  const message =
+    typeof error.message === 'string' && error.message ? error.message : 'Mailgun Error';
+  const details = typeof error.details === 'string' && error.details ? `: ${error.details}` : '';
+  return `${message}${details}`.slice(0, 2000);
 }
 
 function notConfiguredError(): EmailProviderError {
