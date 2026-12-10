@@ -198,6 +198,67 @@ describe('Mailgun email provider', function () {
     return received;
   }
 
+  describe('the events query', function () {
+    /** Reads one stream's events and records what was asked of `MailgunClient.fetchEvents` */
+    async function fetchThroughEventSource(clientResult: unknown) {
+      const calls: unknown[][] = [];
+      const mailgunClient = {
+        fetchEvents: async (...args: unknown[]) => {
+          calls.push(args);
+          return clientResult;
+        },
+      } as unknown as MailgunApiClient;
+      const signal = new AbortController().signal;
+
+      const result = await createMailgunEventSource({
+        mailgunClient,
+        config: {
+          get: (key: string) => (key === 'bulkEmail:mailgun:tag' ? 'site-tag' : undefined),
+        },
+      }).fetchEvents({
+        stream: 'automations',
+        begin: new Date('2021-02-25T12:00:00Z'),
+        end: new Date('2021-02-25T14:00:00Z'),
+        types: ['delivered', 'opened'],
+        maxEvents: 1000,
+        signal,
+        batchHandler: async () => {},
+      });
+
+      return { calls, signal, result };
+    }
+
+    it("asks Mailgun for the stream's events in the window, oldest first, 300 a page", async function () {
+      const { calls, signal } = await fetchThroughEventSource(undefined);
+
+      assert.equal(calls.length, 1);
+      const [query, batchHandler, fetchOptions] = calls[0];
+      assert.deepEqual(query, {
+        limit: 300,
+        event: 'delivered OR opened',
+        tags: 'automation-email AND site-tag',
+        begin: 1614254400,
+        end: 1614261600,
+        ascending: 'yes',
+      });
+      assert.equal(typeof batchHandler, 'function');
+      assert.deepEqual(fetchOptions, { maxEvents: 1000, signal });
+    });
+
+    it("returns the client's safe cursor and whether the fetch was interrupted", async function () {
+      const safeCursor = new Date('2021-02-25T13:00:00Z');
+
+      assert.deepEqual((await fetchThroughEventSource({ safeCursor, interrupted: true })).result, {
+        safeCursor,
+        interrupted: true,
+      });
+      assert.deepEqual((await fetchThroughEventSource(undefined)).result, {
+        safeCursor: null,
+        interrupted: false,
+      });
+    });
+  });
+
   it('marks only previous bounces and complaints as suppressed', async function () {
     const failure = (code: number): MailgunClientEvent => ({
       id: `event-${code}`,
