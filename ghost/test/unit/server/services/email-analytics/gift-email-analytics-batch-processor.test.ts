@@ -16,7 +16,7 @@ describe('GiftEmailAnalyticsBatchProcessor', function () {
       [
         {
           type: 'delivered',
-          providerId: '<provider-123>',
+          providerId: 'provider-123',
           timestamp: deliveredAt,
           error: { code: 250, message: 'OK' },
         },

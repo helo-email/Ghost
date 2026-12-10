@@ -166,6 +166,38 @@ describe('Mailgun email provider', function () {
     assert.deepEqual(mailgunTags(config, 'gifts'), ['gift-delivery']);
   });
 
+  /** Passes events through the Mailgun event source as `MailgunClient.fetchEvents` returned them */
+  async function readThroughEventSource(
+    events: MailgunClientEvent[],
+  ): Promise<ProviderEmailEvent[]> {
+    const mailgunClient = {
+      fetchEvents: async (
+        _query: unknown,
+        batchHandler: (batch: MailgunClientEvent[]) => Promise<void>,
+      ) => {
+        await batchHandler(events);
+        return undefined;
+      },
+    } as unknown as MailgunApiClient;
+    const received: ProviderEmailEvent[] = [];
+
+    await createMailgunEventSource({
+      mailgunClient,
+      config: { get: () => undefined },
+    }).fetchEvents({
+      stream: 'newsletters',
+      begin: new Date('2026-11-30T00:00:00Z'),
+      end: new Date('2026-12-02T00:00:00Z'),
+      types: ['delivered', 'failed'],
+      maxEvents: Infinity,
+      batchHandler: async (batch) => {
+        received.push(...batch);
+      },
+    });
+
+    return received;
+  }
+
   it('marks only previous bounces and complaints as suppressed', async function () {
     const failure = (code: number): MailgunClientEvent => ({
       id: `event-${code}`,
@@ -180,30 +212,13 @@ describe('Mailgun email provider', function () {
         enhancedCode: null,
       },
     });
-    const mailgunClient = {
-      fetchEvents: async (
-        _query: unknown,
-        batchHandler: (events: MailgunClientEvent[]) => Promise<void>,
-      ) => {
-        await batchHandler([failure(605), failure(606), failure(607), failure(550)]);
-        return undefined;
-      },
-    } as unknown as MailgunApiClient;
-    const received: ProviderEmailEvent[] = [];
 
-    await createMailgunEventSource({
-      mailgunClient,
-      config: { get: () => undefined },
-    }).fetchEvents({
-      stream: 'newsletters',
-      begin: new Date('2026-11-30T00:00:00Z'),
-      end: new Date('2026-12-02T00:00:00Z'),
-      types: ['failed'],
-      maxEvents: Infinity,
-      batchHandler: async (events) => {
-        received.push(...events);
-      },
-    });
+    const received = await readThroughEventSource([
+      failure(605),
+      failure(606),
+      failure(607),
+      failure(550),
+    ]);
 
     assert.deepEqual(
       received.map((event) => [event.error?.code, event.suppressed]),
@@ -212,6 +227,33 @@ describe('Mailgun email provider', function () {
         [606, false],
         [607, true],
         [550, false],
+      ],
+    );
+  });
+
+  it('reports message ids without the angle brackets of the Message-Id header', async function () {
+    const delivered = (id: string, providerId?: string): MailgunClientEvent => ({
+      id,
+      type: 'delivered',
+      recipientEmail: 'member@example.com',
+      emailId: 'email-1',
+      providerId,
+      timestamp: new Date('2026-12-01T00:00:00Z'),
+      error: null,
+    });
+
+    const received = await readThroughEventSource([
+      delivered('bracketed', '  <message-1@example.com>  '),
+      delivered('bare', 'message-2@example.com'),
+      delivered('missing'),
+    ]);
+
+    assert.deepEqual(
+      received.map((event) => [event.id, event.providerId]),
+      [
+        ['bracketed', 'message-1@example.com'],
+        ['bare', 'message-2@example.com'],
+        ['missing', null],
       ],
     );
   });

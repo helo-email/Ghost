@@ -1,3 +1,4 @@
+import { normalizeMailgunMessageId } from '../../mailgun/mailgun-message-id';
 import type { EmailEventSource, ProviderEmailEvent, ProviderEmailEventType } from '../events';
 import { mailgunTags, type MailgunClientEvent, type MailgunProviderOptions } from './mailgun-api';
 
@@ -43,7 +44,9 @@ function toProviderEvent(event: MailgunClientEvent): ProviderEmailEvent {
     ...(event.severity ? { severity: event.severity } : {}),
     recipientEmail: event.recipientEmail,
     emailId: event.emailId,
-    providerId: event.providerId ?? null,
+    // Mailgun's Message-Id header can carry angle brackets, which the ids sends return don't
+    providerId:
+      typeof event.providerId === 'string' ? normalizeMailgunMessageId(event.providerId) : null,
     timestamp: event.timestamp,
     error: event.error,
     suppressed: event.error !== null && SUPPRESSED_DELIVERY_CODES.has(event.error.code),

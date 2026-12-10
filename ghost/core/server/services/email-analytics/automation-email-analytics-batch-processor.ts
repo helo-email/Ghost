@@ -1,5 +1,4 @@
 import type { AutomatedEmailRecipientTrackingData } from '../automations/automations-repository-2';
-import { normalizeMailgunMessageId } from '../../lib/mailgun/mailgun-message-id';
 import type * as automationsApi from '../automations/automations-api';
 import type { AutomatedEmailRecipientWithMailgunId } from '../automations/automations-repository';
 import type { BatchEventProcessor } from './batch-event-processor';
@@ -16,20 +15,20 @@ type EmailAnalyticsEvent = {
   timestamp: Date;
 };
 
-const getMailgunMessageIds = (events: Iterable<EmailAnalyticsEvent>): Set<string> => {
+const getProviderMessageIds = (events: Iterable<EmailAnalyticsEvent>): Set<string> => {
   const result = new Set<string>();
   for (const { providerId } of events) {
-    result.add(normalizeMailgunMessageId(providerId));
+    result.add(providerId);
   }
   return result;
 };
 
 const getAutomatedEmailRecipients = async (
   automationsApi: AutomationsApi,
-  mailgunMessageIds: Set<string>,
+  providerMessageIds: Set<string>,
 ): Promise<AutomatedEmailRecipientWithMailgunId[]> =>
-  mailgunMessageIds.size
-    ? await automationsApi.getAutomatedEmailRecipientsByMailgunIds(Array.from(mailgunMessageIds))
+  providerMessageIds.size
+    ? await automationsApi.getAutomatedEmailRecipientsByMailgunIds(Array.from(providerMessageIds))
     : [];
 
 const getAutomatedEmailRecipientsByMessageId = (
@@ -70,11 +69,11 @@ export class AutomationEmailAnalyticsBatchProcessor implements BatchEventProcess
     result: EventProcessingResult,
     fetchData: { lastEventTimestamp?: Date },
   ): Promise<void> {
-    const mailgunMessageIds = getMailgunMessageIds(events);
+    const providerMessageIds = getProviderMessageIds(events);
 
     const automatedEmailRecipients = await getAutomatedEmailRecipients(
       this.#automationsApi,
-      mailgunMessageIds,
+      providerMessageIds,
     );
     const automatedEmailRecipientsByMessageId =
       getAutomatedEmailRecipientsByMessageId(automatedEmailRecipients);
@@ -91,10 +90,7 @@ export class AutomationEmailAnalyticsBatchProcessor implements BatchEventProcess
 
       let eventResult: EventProcessingResult;
 
-      const getRecipient = () => {
-        const mailgunMessageId = normalizeMailgunMessageId(event.providerId);
-        return automatedEmailRecipientsByMessageId.get(mailgunMessageId);
-      };
+      const getRecipient = () => automatedEmailRecipientsByMessageId.get(event.providerId);
 
       switch (event.type) {
         case 'delivered': {

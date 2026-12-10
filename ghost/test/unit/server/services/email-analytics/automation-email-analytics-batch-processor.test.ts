@@ -246,29 +246,6 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
       );
     });
 
-    it('normalizes provider ids before looking recipients up', async function () {
-      const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
-      const result = new EventProcessingResult();
-
-      await processor.processBatch(
-        [
-          {
-            type: 'delivered',
-            providerId: '  <message-1>  ',
-            timestamp: new Date(1),
-          },
-        ],
-        result,
-        {},
-      );
-
-      sinon.assert.calledOnceWithExactly(automationsApi.getAutomatedEmailRecipientsByMailgunIds, [
-        'message-1',
-      ]);
-      assert.deepEqual(result, new EventProcessingResult({ delivered: 1 }));
-    });
-
     it('deduplicates provider ids before looking recipients up', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
       const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
@@ -282,7 +259,7 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
           },
           {
             type: 'opened',
-            providerId: '<message-1>',
+            providerId: 'message-1',
             timestamp: new Date(2),
           },
         ],
