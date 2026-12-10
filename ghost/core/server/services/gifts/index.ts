@@ -1,6 +1,7 @@
 import type { SchedulerAdapter } from '@tryghost/adapter-base-scheduling';
 import type { InternalKeys } from '../internal-keys';
 import type { CheckoutService } from '../stripe-checkout-config';
+import type { EmailSender } from '../../lib/email-providers/sending';
 import { GiftBookshelfRepository } from './gift-bookshelf-repository';
 import { GiftDeliveryBookshelfRepository } from './gift-delivery-bookshelf-repository';
 import { GiftDeliveryService } from './gift-delivery-service';
@@ -17,6 +18,8 @@ export interface GiftServiceInitOptions {
   internalKeys: InternalKeys;
   /** Decides the checkout a gift opens. */
   checkouts: Pick<CheckoutService, 'read'>;
+  /** Sends gift deliveries when it is configured */
+  emailProvider: Pick<EmailSender, 'isConfigured' | 'sendSingle'>;
 }
 
 // Constructed by init() at boot, once the database and scheduling adapter are ready.
@@ -61,7 +64,6 @@ export function init(options: GiftServiceInitOptions): void {
   const emailAnalyticsJobs = require('../email-analytics/jobs');
 
   const { GhostMailer } = require('../../lib/mail');
-  const MailgunClient = require('../../lib/mailgun/mailgun-client');
   const config = require('../../../shared/config');
   const settingsCache = require('../../../shared/settings-cache');
   const urlUtils = require('../../../shared/url-utils').default;
@@ -87,7 +89,7 @@ export function init(options: GiftServiceInitOptions): void {
   const giftEmailService = new GiftEmailService({
     config,
     transactionalMailer: new GhostMailer(),
-    bulkMailer: new MailgunClient({ config, settings: settingsCache }),
+    emailProvider: options.emailProvider,
     settingsCache,
     urlUtils,
     getFromAddress: () => formatAddressForDelivery(settingsHelpers.getDefaultEmail()),

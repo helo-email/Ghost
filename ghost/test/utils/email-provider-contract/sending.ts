@@ -63,11 +63,14 @@ const sendMessages: TemplatedSend = {
 const anySend: ReadonlyArray<{
   readonly method: string;
   readonly allOrNothing: boolean;
+  /** Recipient addresses and values the request holds */
+  readonly recipientData: ReadonlyArray<string>;
   send(harness: ProviderHarness): Promise<unknown>;
 }> = [
   {
     method: 'sendBatch',
     allOrNothing: true,
+    recipientData: [ADA.email, ADA.uuid, GRACE.email, GRACE.uuid],
     send: (harness) =>
       harness.provider.sendBatch(batchEmail([ADA, GRACE]), {
         openTrackingEnabled: false,
@@ -78,11 +81,13 @@ const anySend: ReadonlyArray<{
   {
     method: 'sendMessages',
     allOrNothing: false,
+    recipientData: [ADA.email, ADA.uuid],
     send: (harness) => harness.provider.sendMessages(messageBatch([ADA])),
   },
   {
     method: 'sendSingle',
     allOrNothing: true,
+    recipientData: [singleEmail().to],
     send: (harness) => harness.provider.sendSingle(singleEmail()),
   },
 ];
@@ -248,29 +253,6 @@ export function describeSendingTests({ describe, it, withHarness }: ContractTest
         assert.deepEqual(harness.deliveries(), []);
       }),
     );
-
-    it(
-      'never puts recipient data on its error',
-      withHarness(async (harness) => {
-        harness.failSendRequest('permanent', { after: 0 });
-
-        await assert.rejects(
-          harness.provider.sendBatch(batchEmail([ADA]), {
-            openTrackingEnabled: false,
-            clickTrackingEnabled: false,
-          }),
-          (err: unknown) => {
-            const checked = Object.getOwnPropertyNames(err).filter(
-              (name) => !(harness.errorDetailsHoldRequest && name === 'errorDetails'),
-            );
-            const serialized = JSON.stringify(err, checked);
-            assert.ok(!serialized.includes(ADA.email));
-            assert.ok(!serialized.includes(ADA.uuid));
-            return true;
-          },
-        );
-      }),
-    );
   });
 
   describe('sendMessages', function () {
@@ -404,7 +386,7 @@ export function describeSendingTests({ describe, it, withHarness }: ContractTest
   });
 
   describe('every send method', function () {
-    for (const { method, allOrNothing, send } of anySend) {
+    for (const { method, allOrNothing, recipientData, send } of anySend) {
       const failures = allOrNothing ? FAILURES : [];
       for (const failure of failures) {
         it(
@@ -419,6 +401,39 @@ export function describeSendingTests({ describe, it, withHarness }: ContractTest
           }),
         );
       }
+
+      it(
+        `${method} never puts recipient data on its error`,
+        withHarness(async (harness) => {
+          harness.failSendRequest('permanent', { after: 0 });
+
+          const errors: unknown[] = [];
+          try {
+            const result = await send(harness);
+            if (result instanceof Map) {
+              for (const messageResult of result.values() as Iterable<MessageResult>) {
+                if (messageResult.status === 'failed') {
+                  errors.push(messageResult.error);
+                }
+              }
+            }
+          } catch (err) {
+            errors.push(err);
+          }
+
+          assert.notEqual(errors.length, 0, 'the failed request should produce an error');
+          const exempt = harness.errorDetailsHoldRequest && method === 'sendBatch';
+          for (const err of errors) {
+            const checked = Object.getOwnPropertyNames(err).filter(
+              (name) => !(exempt && name === 'errorDetails'),
+            );
+            const serialized = JSON.stringify(err, checked);
+            for (const value of recipientData) {
+              assert.ok(!serialized.includes(value), `${method}'s error holds ${value}`);
+            }
+          }
+        }),
+      );
 
       it(
         `${method} refuses to send while unconfigured`,

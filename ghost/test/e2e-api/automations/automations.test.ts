@@ -20,6 +20,10 @@ import type {
 } from '../../../core/server/services/automations/automations-repository';
 import { MEMBER_WELCOME_EMAIL_SLUGS } from '../../../core/server/services/member-welcome-emails/constants';
 import membersService from '../../../core/server/services/members';
+import type {
+  MailgunMessage,
+  RecipientData,
+} from '../../../core/server/lib/email-providers/mailgun/mailgun-api';
 import {
   cleanupAutomationsFixture,
   setupAutomationsFixture,
@@ -241,9 +245,17 @@ describe('automations', function () {
     sinon.stub(schedulerAdapter, 'schedule');
     assert('_pingUrl' in schedulerAdapter);
     sinon.stub(schedulerAdapter, '_pingUrl');
+    sinon.stub(MailgunClient.prototype, 'isConfigured').returns(true);
+    // Builds each recipient's Message-Id, as the real client does for a templated send
     mailgunSend = sinon
       .stub(MailgunClient.prototype, 'send')
-      .resolves({ id: '<bulk-mailgun-message-id>' });
+      .callsFake(async (...args: unknown[]) => {
+        const [message, recipientData] = args as [MailgunMessage, RecipientData];
+        for (const recipientEmail of Object.keys(recipientData)) {
+          message.buildRecipientMessageId?.({ recipientEmail, domain: 'mg.example.com' });
+        }
+        return { id: '<bulk-mailgun-message-id>' };
+      });
     sinon.stub(mailService.GhostMailer.prototype, 'send').resolves('Mail sent');
     await setupAutomationsFixture();
   });

@@ -427,8 +427,8 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
   const { checkouts } = require('./server/services/stripe-checkout-config').default.service;
 
   // Initialize things that other services depend on first.
-  // Newsletters send, email analytics reads events, and the email suppression list removes
-  // suppressions, through the ready email provider.
+  // Newsletters, automations and gifts send, email analytics reads events, and the email
+  // suppression list removes suppressions, through the ready email provider.
   const emailProvider = require('./server/services/email-provider').default;
   await emailProvider.init(site);
   const apiUrl = urlUtils.urlFor('api', { type: 'admin' }, true);
@@ -440,6 +440,7 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
     schedulerAdapter,
     internalKeys,
     checkouts,
+    emailProvider: emailProvider.service,
   });
   const giftDeliveryService = giftService.deliveryService;
   assert(giftDeliveryService, 'Gift delivery service should be initialized');
@@ -519,8 +520,8 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
     ghostServer.registerCleanupTask(() => indexnow.stop(), 'IndexNow');
     ghostServer.registerCleanupTask(() => slack.stop(), 'Slack ping');
   }
-  // Member welcome emails captures the ready Link tracking instance during initialization,
-  // and automation polling sends through it once jobs start.
+  // Member welcome emails captures the ready Link tracking and email provider instances during
+  // initialization, and automation polling sends through it once jobs start.
   await memberWelcomeEmails.init(site);
 
   debug('Begin: Register job handlers');

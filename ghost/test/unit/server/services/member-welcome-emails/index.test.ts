@@ -12,6 +12,25 @@ const mail = require('../../../../../core/server/lib/mail');
 const lexicalLib = require('../../../../../core/server/lib/lexical');
 const { getSenderPolicy } = require('../../../../../core/legacy-registry/mail');
 const linkTracking = require('../../../../../core/server/services/link-tracking');
+const emailProvider = require('../../../../../core/server/services/email-provider').default;
+const config = require('../../../../../core/shared/config');
+const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-client');
+const {
+  createMailgunEmailProvider,
+} = require('../../../../../core/server/lib/email-providers/mailgun/mailgun-email-provider');
+const {
+  recipientVerificationError,
+} = require('../../../../../core/server/services/email-service/recipient-accounting');
+
+/** The email provider boot builds, so stubs on MailgunClient still see each request */
+function defineEmailProvider() {
+  const provider = createMailgunEmailProvider({
+    mailgunClient: new MailgunClient({ config, settings: settingsCache }),
+    config,
+    recipientVerificationError,
+  });
+  sinon.stub(emailProvider, 'service').get(() => provider);
+}
 const automatedEmails = require('../../../../../core/server/api/endpoints/automated-emails');
 const automationEmailPreviews = require('../../../../../core/server/api/endpoints/automation-email-previews');
 const {
@@ -124,6 +143,7 @@ describe('Member welcome emails root', function () {
   async function initRoot() {
     const on = sinon.stub(events, 'on');
     sinon.define(linkTracking, 'service', { addAutomationTrackingToUrl: sinon.stub() });
+    defineEmailProvider();
     try {
       await root.init(siteDependencies());
     } finally {
@@ -150,9 +170,20 @@ describe('Member welcome emails root', function () {
       assert.throws(() => root.service, { errorType: 'IncorrectUsageError' });
     });
 
+    it('rejects init while the email provider is not ready', async function () {
+      sinon.define(linkTracking, 'service', { addAutomationTrackingToUrl: sinon.stub() });
+      const on = sinon.stub(events, 'on');
+
+      await assert.rejects(root.init(siteDependencies()), /Email provider used before init\(\)/);
+
+      sinon.assert.notCalled(on);
+      assert.throws(() => root.service, { errorType: 'IncorrectUsageError' });
+    });
+
     it('builds the service for the configured locale with one locale listener once dependencies are ready', async function () {
       settings.locale = 'fr';
       sinon.define(linkTracking, 'service', { addAutomationTrackingToUrl: sinon.stub() });
+      defineEmailProvider();
       const on = sinon.stub(events, 'on');
 
       await root.init(siteDependencies());
@@ -176,6 +207,7 @@ describe('Member welcome emails root', function () {
     it('renders with the translator it built for the configured locale and follows locale edits', async function () {
       settings.locale = 'fr';
       sinon.define(linkTracking, 'service', { addAutomationTrackingToUrl: sinon.stub() });
+      defineEmailProvider();
       const on = sinon.stub(events, 'on');
       await root.init(siteDependencies());
       const localeListener: (model: { get: (key: string) => string }) => unknown =

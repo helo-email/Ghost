@@ -3,8 +3,7 @@ import { buildGiftManageUrl } from './gift-manage-link';
 import type { GiftRecipientNoticeData } from './email-templates/gift-buyer-notice';
 import type { GiftCadence } from './gift-schema';
 import { Color } from '@tryghost/color-utils';
-import errors from '@tryghost/errors';
-import { getMailgunMessageId } from '../../lib/mailgun/mailgun-message-id';
+import type { EmailSender } from '../../lib/email-providers/sending';
 import { GIFT_DELIVERY_EMAIL_TAG } from './constants';
 import type { ConfigInstance } from '../../../shared/config/loader';
 import { formatGiftDate } from './gift-date';
@@ -24,23 +23,6 @@ interface TransactionalMailer {
     trackOpens?: boolean;
     disableTracking?: boolean;
   }): Promise<unknown>;
-}
-
-interface BulkMailer {
-  isConfigured(): boolean;
-  send(
-    message: {
-      subject: string;
-      html: string;
-      plaintext: string;
-      from: string;
-      replyTo: string;
-      tags: string[];
-      disable_tracking: boolean;
-    },
-    recipientData: Record<string, Record<string, never>>,
-    replacements: never[],
-  ): Promise<unknown>;
 }
 
 interface SettingsCache {
@@ -104,7 +86,7 @@ type GiftSentConfirmationData = GiftDeliveryNoticeData;
 export class GiftEmailService {
   private readonly transactionalMailer: TransactionalMailer;
   private readonly config: Pick<ConfigInstance, 'get'>;
-  private readonly bulkMailer: BulkMailer;
+  private readonly emailProvider: Pick<EmailSender, 'isConfigured' | 'sendSingle'>;
   private readonly settingsCache: SettingsCache;
   private readonly urlUtils: UrlUtils;
   private readonly getFromAddress: () => string;
@@ -117,7 +99,7 @@ export class GiftEmailService {
   constructor({
     config,
     transactionalMailer,
-    bulkMailer,
+    emailProvider,
     settingsCache,
     urlUtils,
     getFromAddress,
@@ -128,7 +110,7 @@ export class GiftEmailService {
   }: {
     config: Pick<ConfigInstance, 'get'>;
     transactionalMailer: TransactionalMailer;
-    bulkMailer: BulkMailer;
+    emailProvider: Pick<EmailSender, 'isConfigured' | 'sendSingle'>;
     settingsCache: SettingsCache;
     urlUtils: UrlUtils;
     getFromAddress: () => string;
@@ -139,7 +121,7 @@ export class GiftEmailService {
   }) {
     this.config = config;
     this.transactionalMailer = transactionalMailer;
-    this.bulkMailer = bulkMailer;
+    this.emailProvider = emailProvider;
     this.settingsCache = settingsCache;
     this.urlUtils = urlUtils;
     this.getFromAddress = getFromAddress;
@@ -385,13 +367,13 @@ export class GiftEmailService {
       interpolation: { escapeValue: false },
     });
 
-    const tags = [GIFT_DELIVERY_EMAIL_TAG];
-    const mailgunTagFromConfig = this.config.get('bulkEmail:mailgun:tag');
-    if (typeof mailgunTagFromConfig === 'string' && mailgunTagFromConfig.length > 0) {
-      tags.push(mailgunTagFromConfig);
-    }
+    if (!this.emailProvider.isConfigured()) {
+      const tags = [GIFT_DELIVERY_EMAIL_TAG];
+      const mailgunTagFromConfig = this.config.get('bulkEmail:mailgun:tag');
+      if (typeof mailgunTagFromConfig === 'string' && mailgunTagFromConfig.length > 0) {
+        tags.push(mailgunTagFromConfig);
+      }
 
-    if (!this.bulkMailer.isConfigured()) {
       await this.transactionalMailer.send({
         to: recipientEmail,
         subject,
@@ -407,28 +389,16 @@ export class GiftEmailService {
       return { providerMessageId: null };
     }
 
-    const response = await this.bulkMailer.send(
-      {
-        subject,
-        html,
-        plaintext: text,
-        from: this.getFromAddress(),
-        replyTo: this.getReplyToAddress(),
-        tags,
-        disable_tracking: true,
-      },
-      { [recipientEmail]: {} },
-      [],
-    );
-    const providerMessageId = getMailgunMessageId(response) ?? null;
+    const { messageId } = await this.emailProvider.sendSingle({
+      stream: 'gifts',
+      to: recipientEmail,
+      from: this.getFromAddress(),
+      replyTo: this.getReplyToAddress(),
+      subject,
+      html,
+      plaintext: text,
+    });
 
-    if (!providerMessageId) {
-      throw new errors.EmailError({
-        message: 'Bulk Mailgun did not accept gift delivery',
-        code: 'EMAIL_NOT_ACCEPTED',
-      });
-    }
-
-    return { providerMessageId };
+    return { providerMessageId: messageId };
   }
 }

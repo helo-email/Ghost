@@ -26,7 +26,9 @@ describe('Gift delivery processing', function () {
 
   beforeEach(function () {
     sinon.stub(MailgunClient.prototype, 'isConfigured').returns(true);
-    deliverySend = sinon.stub(MailgunClient.prototype, 'send').resolves({ id: '<provider-123>' });
+    deliverySend = sinon
+      .stub(MailgunClient.prototype, 'sendSingle')
+      .resolves({ id: '<provider-123>' });
   });
 
   afterEach(async function () {
@@ -96,9 +98,7 @@ describe('Gift delivery processing', function () {
     await DomainEvents.allSettled();
 
     sinon.assert.calledOnce(deliverySend);
-    assert.deepEqual(deliverySend.firstCall.args[1], {
-      [requested.delivery.get('recipient_email')]: {},
-    });
+    assert.equal(deliverySend.firstCall.args[1], requested.delivery.get('recipient_email'));
 
     const requestedReloaded = await models.GiftDelivery.findOne(
       { gift_id: requested.gift.id },
@@ -202,7 +202,7 @@ describe('Gift delivery processing', function () {
       await DomainEvents.allSettled();
 
       sinon.assert.calledOnce(deliverySend);
-      assert.deepEqual(deliverySend.firstCall.args[1], { 'corrected@example.com': {} });
+      assert.equal(deliverySend.firstCall.args[1], 'corrected@example.com');
       assert.equal((await read()).state, 'sent');
 
       emailMockReceiver.assertSentEmailCount(1);

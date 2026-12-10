@@ -4,7 +4,7 @@ import type { AutomationTriggerRuleDefinition } from './trigger-rules';
 import type { AutomationsApi2 } from './automations-api-2';
 import type { RecordEmailSentOptions } from './automations-repository-2';
 import type { AutomationStepToRun, AutomationsRepository } from './automations-repository';
-import { getMailgunError } from '../../lib/mailgun/mailgun-error';
+import type { EmailProviderError } from '../../lib/email-providers/errors';
 import logging from '@tryghost/logging';
 import errors from '@tryghost/errors';
 import { AutoFillingMap } from '#support/collections';
@@ -40,8 +40,16 @@ type MemberWelcomeEmailService = {
         uuid: string;
       };
     }[];
-  }) => Promise<Map<string, { mailgunMessageId?: string }>>;
+  }) => Promise<Map<string, AutomationEmailSendResult>>;
 };
+
+/**
+ * What happened to one recipient of an automation email batch. `messageId` is null when no email
+ * provider is configured: nothing was sent, but the step still counts as done.
+ */
+type AutomationEmailSendResult =
+  | { sent: true; messageId: string | null }
+  | { sent: false; error: EmailProviderError };
 
 type WaitStep = Extract<AutomationStepToRun, { type: 'wait' }>;
 type SendEmailStep = Extract<AutomationStepToRun, { type: 'send_email' }>;
@@ -237,7 +245,7 @@ const handleStepExecutionFailure = async ({
 }>): Promise<Date | null> => {
   logging.error(
     {
-      err: getMailgunError(err),
+      err,
       system: {
         event: 'automations.poll.step_execution_failed',
         step_id: step.id,
@@ -539,7 +547,7 @@ const settleEmailStep = async (
   }
 };
 /**
- * Chunk email sends into batches. Each batch corresponds to one Mailgun call.
+ * Chunk email sends into batches. Each batch corresponds to one email provider call.
  */
 const batchEmailSends = (sends: readonly EmailSend[], batchSize: number): EmailSend[][] => {
   const batchesByRevision = new AutoFillingMap<
@@ -581,7 +589,7 @@ const sendEmailBatch = async ({
   assert(firstSend, 'Email batch should not be empty');
   const { step: firstStep } = firstSend;
 
-  let sendResults: Map<string, { mailgunMessageId?: string }>;
+  let sendResults: Map<string, AutomationEmailSendResult>;
   try {
     sendResults = await memberWelcomeEmailService.sendAutomationEmailBatch({
       email: {
@@ -607,15 +615,19 @@ const sendEmailBatch = async ({
       return { emailSend, sent: false, err };
     }
 
-    const { mailgunMessageId } = sendResult;
+    if (!sendResult.sent) {
+      return { emailSend, sent: false, err: sendResult.error };
+    }
+
+    const { messageId } = sendResult;
     return {
       emailSend,
       sent: true,
       toRecord: {
-        ...(mailgunMessageId ? { mailgunMessageId } : {}),
+        ...(messageId ? { mailgunMessageId: messageId } : {}),
         trackClicks,
-        // Only Mailgun sends can produce open events for automation emails.
-        trackOpens: trackOpens && Boolean(mailgunMessageId),
+        // Only an email the provider sent can produce open events.
+        trackOpens: trackOpens && Boolean(messageId),
       },
     };
   });
@@ -634,9 +646,9 @@ const sendEmails = async ({
   > & {
     emailSends: readonly EmailSend[];
   }
->): Promise<{ nextReadyAts: (Date | null)[]; sentWithMailgun: boolean }> => {
+>): Promise<{ nextReadyAts: (Date | null)[]; sentWithMessageId: boolean }> => {
   if (emailSends.length === 0) {
-    return { nextReadyAts: [], sentWithMailgun: false };
+    return { nextReadyAts: [], sentWithMessageId: false };
   }
 
   const settle = (sendResults: readonly EmailSendResult[]) =>
@@ -648,7 +660,7 @@ const sendEmails = async ({
 
   const markAllFailed = async (err: unknown) => ({
     nextReadyAts: await settle(emailSends.map((emailSend) => ({ emailSend, sent: false, err }))),
-    sentWithMailgun: false,
+    sentWithMessageId: false,
   });
 
   let recheckAt: Date | null;
@@ -663,7 +675,7 @@ const sendEmails = async ({
         runStepFn(step, () => automationsApi.deferStep(step, recheckAt)),
       ),
     );
-    return { nextReadyAts: [recheckAt], sentWithMailgun: false };
+    return { nextReadyAts: [recheckAt], sentWithMessageId: false };
   }
 
   let batches: EmailSend[][];
@@ -686,16 +698,16 @@ const sendEmails = async ({
         trackOpens,
       });
       const nextReadyAts = await settle(sendResults);
-      const sentWithMailgun = sendResults.some(
+      const sentWithMessageId = sendResults.some(
         (sendResult) => sendResult.sent && Boolean(sendResult.toRecord.mailgunMessageId),
       );
-      return { nextReadyAts, sentWithMailgun };
+      return { nextReadyAts, sentWithMessageId };
     }),
   );
 
   return {
     nextReadyAts: batchResults.flatMap(({ nextReadyAts }) => nextReadyAts),
-    sentWithMailgun: batchResults.some(({ sentWithMailgun }) => sentWithMailgun),
+    sentWithMessageId: batchResults.some(({ sentWithMessageId }) => sentWithMessageId),
   };
 };
 
@@ -728,7 +740,7 @@ const processEmailSteps = async ({
     isEmailVerificationRequired,
   });
 
-  if (sent.sentWithMailgun) {
+  if (sent.sentWithMessageId) {
     try {
       await scheduleAutomationEmailAnalyticsJob();
     } catch (err) {

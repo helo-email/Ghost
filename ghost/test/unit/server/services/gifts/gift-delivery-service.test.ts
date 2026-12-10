@@ -3,6 +3,7 @@ import logging from '@tryghost/logging';
 import sinon from 'sinon';
 import type { Knex } from 'knex';
 import { GiftDeliveryService } from '../../../../../core/server/services/gifts/gift-delivery-service';
+import { EmailProviderError } from '../../../../../core/server/lib/email-providers/errors';
 import type { GiftDeliveryRepository } from '../../../../../core/server/services/gifts/gift-delivery-bookshelf-repository';
 import { buildGift, buildGiftDelivery } from './utils';
 
@@ -575,13 +576,16 @@ describe('GiftDeliveryService', function () {
     sinon.assert.calledOnceWithExactly(giftDeliveryRepository.markFailed, 'delivery_1');
   });
 
-  it('logs only the underlying error when the bulk mailer rejects with the rendered message', async function () {
+  it('logs the email provider error when the provider refuses the delivery', async function () {
     const errorLog = sinon.stub(logging, 'error');
-    const transportError = new Error('Mailgun unavailable');
-    giftEmailService.sendGiftDelivery.rejects({
-      error: transportError,
-      messageData: { html: '<p>secret link</p>' },
+    const transportError = new EmailProviderError({
+      provider: 'mailgun',
+      failure: 'transient',
+      message: 'Mailgun unavailable',
+      statusCode: 503,
+      providerCode: null,
     });
+    giftEmailService.sendGiftDelivery.rejects(transportError);
     const service = createService();
 
     const result = await service.send('delivery_1');
@@ -595,7 +599,6 @@ describe('GiftDeliveryService', function () {
       }),
       sinon.match.string,
     );
-    assert.equal(JSON.stringify(errorLog.firstCall.args).includes('secret link'), false);
   });
 
   const unusableTiers = [

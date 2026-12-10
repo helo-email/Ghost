@@ -32,13 +32,13 @@ function readTemplate(name: TemplateName): string {
   return readFileSync(path.join(__dirname, TEMPLATE_FILES[name]), 'utf8');
 }
 
-// Runs after link tracking is ready: the renderer tracks automation links through the ready
-// link tracking instance instead of initializing it itself.
+// Runs after link tracking and the email provider are ready: the renderer tracks automation links
+// through the ready link tracking instance, and automation emails send through the ready email
+// provider, instead of initializing either itself.
 export default defineService(
   'Member welcome emails',
   ({ logging, mail: { senderPolicy } }: Pick<SiteDependencies, 'logging' | 'mail'>) => {
     const i18nLib = require('@tryghost/i18n').default;
-    const config = require('../../../shared/config');
     const labs = require('../../../shared/labs');
     const sentry = require('../../../shared/sentry');
     const settingsCache = require('../../../shared/settings-cache');
@@ -46,9 +46,9 @@ export default defineService(
     const events = require('../../lib/common/events');
     const lexicalLib = require('../../lib/lexical');
     const mail = require('../../lib/mail');
-    const MailgunClient = require('../../lib/mailgun/mailgun-client');
     const models = require('../../models');
     const linkTracking = require('../link-tracking');
+    const emailProvider = require('../email-provider').default;
     const settingsHelpers = require('../settings-helpers');
     const { registerHelpers } = require('../email-service/helpers/register-helpers');
     const verifyEmailTemplate = require('../newsletters/emails/verify-email');
@@ -77,7 +77,6 @@ export default defineService(
 
     const service = new MemberWelcomeEmailService({
       logging,
-      config,
       labs,
       sentry,
       settingsCache,
@@ -90,7 +89,7 @@ export default defineService(
       senderPolicy,
       settingsHelpers,
       transactionalMailer: new mail.GhostMailer(),
-      bulkMailer: new MailgunClient({ config, settings: settingsCache }),
+      emailProvider: emailProvider.service,
       renderer,
       verifyEmailTemplate,
       singleUseTokenProvider: new SingleUseTokenProvider({

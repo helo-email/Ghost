@@ -390,7 +390,8 @@ services:
           scheduler jitter, but retrieves the current scheduler key for each future enqueue.
           Polls read current member status/preferences, action revision and settings; click
           tracking uses email_track_clicks, while opens use
-          email_track_opens and recipient open tracking additionally requires a Mailgun ID.
+          email_track_opens and recipient open tracking additionally requires a provider message
+          ID.
           API stats checks current Tinybird config, wrapper instance/token and
           site ID; shared request agents and frozen URL helpers retain earlier configuration.
           Welcome-email caches/transports belong to that wrapper. Parser/timing units assert
@@ -1996,8 +1997,8 @@ services:
       construction:
         summary: >-
           First init composes Gift/Delivery Bookshelf repositories over shared models/knex,
-          checkout adapter, GhostMailer transport, MailgunClient, email service with its private
-          Handlebars renderer, two SignedFlushSchedulers, delivery service, gift service and
+          checkout adapter, GhostMailer transport, email service with its private Handlebars
+          renderer and boot's email provider, two SignedFlushSchedulers, delivery service, gift service and
           controller. Each scheduler registers itself during construction. Members/staff API
           dependencies and Stripe API resolve through getters; tiers and settings are retained
           facades. These production implementations are constructed only here, with the renderer
@@ -2011,7 +2012,8 @@ services:
           - core/server/services/gifts/gift-email-renderer.ts
           - core/server/adapters/scheduling/signed-flush-scheduler.ts
           - core/server/lib/mail/ghost-mailer.js
-          - core/server/lib/mailgun/mailgun-client.js
+          - core/server/services/email-provider/index.ts
+          - core/boot.js
         tests: []
       consumers:
         summary: >-
@@ -2094,8 +2096,8 @@ services:
         summary: >-
           API URL, scheduling adapter/internal-key facade and rescheduleOnBoot are captured at
           init. Mail transport captures config then; email rendering reads settings, URL/from/
-          reply-to/translation helpers per send and the bulk client resolves config/settings per
-          call. The retained shared URL facade freezes base URLs. Config is immutable; injected
+          reply-to/translation helpers per send and boot's email provider resolves config/settings
+          per call. The retained shared URL facade freezes base URLs. Config is immutable; injected
           test getters do not establish production hot reload.
           There is no root feature gate: checkout's member caller checks paid-members enablement,
           then GiftService validates tier, duration and Portal plans, preserving the cadence-only
@@ -2110,7 +2112,7 @@ services:
           - core/server/services/gifts/constants.ts
           - core/server/services/gifts/gift-email-service.ts
           - core/server/lib/mail/ghost-mailer.js
-          - core/server/lib/mailgun/mailgun-client.js
+          - core/server/services/email-provider/index.ts
           - core/server/services/members/members-api/controllers/router-controller.js
           - core/shared/config/loader.ts
           - core/shared/url-utils.ts
@@ -2121,8 +2123,8 @@ services:
         summary: >-
           Gifts owns its graph, mail transport, template promises, scheduler registrations/sets
           and four domain subscriptions; it borrows database, event bus, Stripe, settings, tiers,
-          members/staff and scheduling/jobs backends. The bulk wrapper creates an SDK client per
-          use with a 60-second timeout. Signed callbacks use current internal keys and a one-second
+          members/staff and scheduling/jobs backends. The email provider's MailgunClient creates an
+          SDK client per use with a 60-second timeout. Signed callbacks use current internal keys and a one-second
           offset; production error capture reports adapter failures without propagating them.
           Delivery recovery uses up to ten concurrent sends per invocation, batches of 1000 and
           at most 100 batches; unit fakes assert the concurrency bound and multi-batch continuation. Jobs own

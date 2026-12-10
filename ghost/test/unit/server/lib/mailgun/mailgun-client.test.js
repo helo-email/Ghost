@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const nock = require('nock');
 const sinon = require('sinon');
+const logging = require('@tryghost/logging');
 
 // module under test
 const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-client');
@@ -996,6 +997,89 @@ describe('MailgunClient', function () {
         assert(sendMock.isDone());
         assert.equal(JSON.stringify(recipientData), snapshot);
       });
+    });
+  });
+
+  describe('sendSingle()', function () {
+    const message = {
+      subject: 'Your gift',
+      from: 'from@example.com',
+      replyTo: 'replyTo@example.com',
+      html: '<p>Enjoy</p>',
+      plaintext: 'Enjoy',
+      tags: ['ghost-gifts'],
+      disable_tracking: true,
+    };
+
+    beforeEach(function () {
+      sinon
+        .stub(config, 'get')
+        .withArgs('bulkEmail')
+        .returns({
+          mailgun: {
+            apiKey: 'apiKey',
+            domain: 'domain.com',
+            baseUrl: 'https://api.mailgun.net/v3',
+          },
+        });
+    });
+
+    it('does not send if not configured', async function () {
+      sinon.restore();
+      const mailgunClient = new MailgunClient({ config, settings });
+
+      assert.equal(await mailgunClient.sendSingle(message, 'buyer@example.com'), null);
+    });
+
+    it('sends a plain message to one address, without recipient variables', async function () {
+      let requestBody = '';
+      const sendMock = nock('https://api.mailgun.net')
+        .post('/v3/domain.com/messages', (body) => {
+          requestBody = body;
+          return true;
+        })
+        .replyWithFile(200, `${__dirname}/fixtures/send-success.json`, {
+          'Content-Type': 'application/json',
+        });
+
+      const mailgunClient = new MailgunClient({ config, settings });
+      const response = await mailgunClient.sendSingle(message, 'buyer@example.com');
+
+      assert(sendMock.isDone());
+      assert.deepEqual(response, { id: 'message-id' });
+      const fields = [
+        /form-data; name="to"\r?\n\r?\nbuyer@example.com\r?\n--/m,
+        /form-data; name="from"\r?\n\r?\nfrom@example.com\r?\n--/m,
+        /form-data; name="h:Reply-To"\r?\n\r?\nreplyTo@example.com\r?\n--/m,
+        /form-data; name="subject"\r?\n\r?\nYour gift\r?\n--/m,
+        /form-data; name="html"\r?\n\r?\n<p>Enjoy<\/p>\r?\n--/m,
+        /form-data; name="text"\r?\n\r?\nEnjoy\r?\n--/m,
+        /form-data; name="h:Auto-Submitted"\r?\n\r?\nauto-generated\r?\n--/m,
+        /form-data; name="o:tag"\r?\n\r?\nghost-email\r?\n--/m,
+        /form-data; name="o:tag"\r?\n\r?\nghost-gifts\r?\n--/m,
+        /form-data; name="o:tracking"\r?\n\r?\nno\r?\n--/m,
+      ];
+      for (const field of fields) {
+        assert.match(requestBody, field);
+      }
+      assert.doesNotMatch(requestBody, /name="recipient-variables"/);
+      assert.doesNotMatch(requestBody, /%recipient\./);
+    });
+
+    it('rejects with the error and the request when Mailgun refuses it', async function () {
+      nock('https://api.mailgun.net')
+        .post('/v3/domain.com/messages')
+        .reply(400, { message: 'to parameter is not a valid address' });
+      sinon.stub(logging, 'error');
+
+      const mailgunClient = new MailgunClient({ config, settings });
+      const rejection = await mailgunClient.sendSingle(message, 'not-an-address').then(
+        () => assert.fail('expected a rejection'),
+        (err) => err,
+      );
+
+      assert.equal(rejection.error.status, 400);
+      assert.deepEqual(rejection.messageData.to, ['not-an-address']);
     });
   });
 

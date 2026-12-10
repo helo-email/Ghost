@@ -165,6 +165,65 @@ module.exports = class MailgunClient {
   }
 
   /**
+   * Sends one email to one address, as a plain message rather than a batch of one: no recipient
+   * variables, replacements, delivery time or per-recipient Message-Id
+   *
+   * @param {Object} message - the fields `send` takes, apart from those
+   * @param {string} to
+   * @returns {Promise<{id: string} | null>} null when Mailgun isn't configured. Rejects as `send`
+   *   does when Mailgun refuses the request
+   */
+  async sendSingle(message, to) {
+    const mailgunInstance = this.getInstance();
+    if (!mailgunInstance) {
+      logging.warn(`Mailgun is not configured`);
+      return null;
+    }
+
+    const messageData = {
+      to: [to],
+      from: message.from,
+      'h:Reply-To': message.replyTo,
+      subject: message.subject,
+      html: message.html,
+      text: message.plaintext,
+      'h:Sender': message.from,
+      'h:Auto-Submitted': 'auto-generated',
+      'h:X-Auto-Response-Suppress': 'OOF, AutoReply',
+      'o:tag': ['ghost-email', ...(message.tags ?? [])],
+    };
+
+    if (this.#config.get('bulkEmail')?.mailgun?.testmode) {
+      messageData['o:testmode'] = true;
+    }
+
+    if (message.disable_tracking) {
+      messageData['o:tracking'] = 'no';
+      messageData['o:tracking-clicks'] = 'no';
+      messageData['o:tracking-opens'] = 'no';
+    } else if (message.track_opens) {
+      messageData['o:tracking-opens'] = true;
+    }
+
+    const startTime = Date.now();
+    try {
+      const response = await mailgunInstance.messages.create(this.#getConfig().domain, messageData);
+      metrics.metric('mailgun-send-mail', {
+        value: Date.now() - startTime,
+        statusCode: 200,
+      });
+      return { id: response.id };
+    } catch (error) {
+      logging.error(error);
+      metrics.metric('mailgun-send-mail', {
+        value: Date.now() - startTime,
+        statusCode: error.status,
+      });
+      return Promise.reject({ error, messageData });
+    }
+  }
+
+  /**
    * @param {import('mailgun.js').Interfaces.IMailgunClient} mailgunInstance
    * @param {string} domain - The Mailgun domain to fetch events from
    * @param {Object} mailgunOptions

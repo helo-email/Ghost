@@ -4,6 +4,7 @@ import sinon from 'sinon';
 import logging from '@tryghost/logging';
 
 import { poll } from '../../../../../core/server/services/automations/poll';
+import { EmailProviderError } from '../../../../../core/server/lib/email-providers/errors';
 import type { AutomationStepToRun } from '../../../../../core/server/services/automations/automations-repository';
 // @ts-expect-error Models currently lack type definitions.
 import { Member } from '../../../../../core/server/models';
@@ -44,10 +45,13 @@ type MemberWelcomeEmailServiceStubs = {
 type SendAutomationEmailBatch =
   PollOptions['memberWelcomeEmailService']['sendAutomationEmailBatch'];
 
-// A Mailgun send: every recipient gets a Message-Id built from its step.
+// A provider send: every recipient gets a Message-Id built from its step.
 const sendWithMessageIds: SendAutomationEmailBatch = async ({ recipients }) =>
   new Map(
-    recipients.map(({ stepId }) => [stepId, { mailgunMessageId: `${stepId}.hash@mg.example.com` }]),
+    recipients.map(({ stepId }) => [
+      stepId,
+      { sent: true, messageId: `${stepId}.hash@mg.example.com` },
+    ]),
   );
 
 type PollOptionsStubs = PollOptions & {
@@ -182,7 +186,8 @@ describe('automations poll', function () {
       sendAutomationEmailBatch: fake<
         PollOptions['memberWelcomeEmailService']['sendAutomationEmailBatch']
       >().callsFake(
-        async ({ recipients }) => new Map(recipients.map(({ stepId }) => [stepId, {}])),
+        async ({ recipients }) =>
+          new Map(recipients.map(({ stepId }) => [stepId, { sent: true, messageId: null }])),
       ),
     };
 
@@ -1208,22 +1213,25 @@ describe('automations poll', function () {
     sinon.assert.notCalled(automationsApi.finishStepAndEnqueueNext);
   });
 
-  it('logs Mailgun context without the email payload', async function () {
+  it('logs the email provider error when the provider refuses the batch', async function () {
     const step = buildEmailStep();
-    const error = new Error('Forbidden');
+    const error = new EmailProviderError({
+      provider: 'mailgun',
+      failure: 'permanent',
+      message: 'Forbidden',
+      statusCode: 403,
+      providerCode: null,
+    });
     const logError = sinon.stub(logging, 'error');
     automationsApi.fetchAndLockSteps.resolves({ steps: [step], nextStepReadyAt: null });
-    memberWelcomeEmailService.sendAutomationEmailBatch.rejects({
-      error,
-      messageData: { html: 'Private email content' },
-    });
+    memberWelcomeEmailService.sendAutomationEmailBatch.rejects(error);
 
     await poll(options);
 
     sinon.assert.calledOnceWithExactly(
       logError,
       {
-        err: sinon.match({ message: 'Mailgun error: Forbidden' }),
+        err: error,
         system: {
           event: 'automations.poll.step_execution_failed',
           step_id: step.id,
@@ -1395,6 +1403,38 @@ describe('automations poll', function () {
       memberWelcomeEmailService.sendAutomationEmailBatch.callsFake(async (batch) => {
         const results = await sendWithMessageIds(batch);
         results.delete('s1');
+        return results;
+      });
+
+      await poll(options);
+
+      assert.deepEqual(
+        automationsApi.recordEmailSent.getCalls().map((call) => call.args[0].automationRunStepId),
+        ['s2'],
+      );
+      assert.deepEqual(
+        automationsApi.finishStepAndEnqueueNext.getCalls().map((call) => call.args[0].id),
+        ['s2'],
+      );
+      assert.deepEqual(
+        automationsApi.retryStep.getCalls().map((call) => call.args[0].id),
+        ['s1'],
+      );
+    });
+
+    it('retries only a step the provider reports failed', async function () {
+      const steps = [buildSendStep('s1', 'revision-a'), buildSendStep('s2', 'revision-a')];
+      automationsApi.fetchAndLockSteps.resolves({ steps, nextStepReadyAt: null });
+      const error = new EmailProviderError({
+        provider: 'mailgun',
+        failure: 'transient',
+        message: 'Try again later',
+        statusCode: 429,
+        providerCode: null,
+      });
+      memberWelcomeEmailService.sendAutomationEmailBatch.callsFake(async (batch) => {
+        const results = await sendWithMessageIds(batch);
+        results.set('s1', { sent: false, error });
         return results;
       });
 

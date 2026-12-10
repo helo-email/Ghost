@@ -55,6 +55,8 @@ export type MailgunApiClient = {
     recipientData: RecipientData,
     replacements: [],
   ): Promise<{ id: string | null } | null>;
+  /** One message to one address, without recipient variables. Resolves and rejects as `send` */
+  sendSingle(message: MailgunMessage, to: string): Promise<{ id: string } | null>;
   /** Resolves to nothing when unconfigured */
   fetchEvents(
     query: Record<string, string | number>,

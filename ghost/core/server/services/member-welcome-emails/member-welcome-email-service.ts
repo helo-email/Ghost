@@ -2,16 +2,11 @@ import errors from '@tryghost/errors';
 import { parseMailbox } from '@tryghost/parse-email-address/mailbox';
 import type { GhostLogger } from '@tryghost/logging';
 import { formatAddressForDelivery } from '../../lib/mail/format-address-for-delivery';
-import {
-  createRecipientVariables,
-  getHtmlEscapedIds,
-  replaceTokensWithRecipientVariables,
-} from '../../lib/mailgun/mailgun-recipient-variables';
-import { buildRecipientMessageId } from '../../lib/mailgun/mailgun-recipient-message-id';
+import type { EmailProviderError } from '../../lib/email-providers/errors';
+import type { EmailSender } from '../../lib/email-providers/sending';
 import type { EmailAddressType, SenderPolicy } from '../../../../shared/mail';
 import type { MemberWelcomeEmailRenderer } from './member-welcome-email-renderer';
 import {
-  AUTOMATION_EMAIL_TAG,
   DEFAULT_EMAIL_DESIGN_SETTING_SLUG,
   MEMBER_WELCOME_EMAIL_LOG_KEY,
   MEMBER_WELCOME_EMAIL_TAG,
@@ -92,7 +87,6 @@ type MagicLinkService = {
 
 type Dependencies = {
   logging: Pick<GhostLogger, 'info' | 'warn'>;
-  config: { get: (key: string) => unknown };
   labs: { isSet: (flag: string) => boolean };
   sentry: unknown;
   settingsCache: { get: (key: 'title' | 'icon' | 'accent_color' | 'locale') => string | null };
@@ -115,18 +109,19 @@ type Dependencies = {
     ) => string;
   };
   transactionalMailer: { send: (message: Record<string, unknown>) => Promise<unknown> };
-  bulkMailer: {
-    send: (
-      message: Record<string, unknown>,
-      recipientData: Record<string, Record<string, unknown>>,
-      replacements: unknown[],
-    ) => Promise<unknown>;
-    getBatchSize: () => number;
-  };
+  emailProvider: Pick<EmailSender, 'isConfigured' | 'getMaximumMessages' | 'sendMessages'>;
   renderer: MemberWelcomeEmailRenderer;
   verifyEmailTemplate: (options: { url: string; email: string }) => string;
   singleUseTokenProvider: unknown;
 };
+
+/**
+ * What happened to one recipient of an automation email batch. `messageId` is null when no email
+ * provider is configured: nothing was sent, but the step still counts as done.
+ */
+export type AutomationEmailSendResult =
+  | { sent: true; messageId: string | null }
+  | { sent: false; error: EmailProviderError };
 
 type WelcomeEmail = {
   lexical: string;
@@ -187,7 +182,6 @@ const getSenderDetails = (designSettingsJson: DesignSettingsJson | null) => {
 
 export class MemberWelcomeEmailService {
   #logging: Dependencies['logging'];
-  #config: Dependencies['config'];
   #labs: Dependencies['labs'];
   #settingsCache: Dependencies['settingsCache'];
   #urlUtils: Dependencies['urlUtils'];
@@ -195,7 +189,7 @@ export class MemberWelcomeEmailService {
   #senderPolicy: Dependencies['senderPolicy'];
   #settingsHelpers: Dependencies['settingsHelpers'];
   #transactionalMailer: Dependencies['transactionalMailer'];
-  #bulkMailer: Dependencies['bulkMailer'];
+  #emailProvider: Dependencies['emailProvider'];
   #renderer: MemberWelcomeEmailRenderer;
   #magicLinkService: MagicLinkService;
   #memberWelcomeEmails: Record<string, WelcomeEmail | null> = { free: null, paid: null };
@@ -203,7 +197,6 @@ export class MemberWelcomeEmailService {
 
   constructor({
     logging,
-    config,
     labs,
     sentry,
     settingsCache,
@@ -212,13 +205,12 @@ export class MemberWelcomeEmailService {
     senderPolicy,
     settingsHelpers,
     transactionalMailer,
-    bulkMailer,
+    emailProvider,
     renderer,
     verifyEmailTemplate,
     singleUseTokenProvider,
   }: Dependencies) {
     this.#logging = logging;
-    this.#config = config;
     this.#labs = labs;
     this.#settingsCache = settingsCache;
     this.#urlUtils = urlUtils;
@@ -226,7 +218,7 @@ export class MemberWelcomeEmailService {
     this.#senderPolicy = senderPolicy;
     this.#settingsHelpers = settingsHelpers;
     this.#transactionalMailer = transactionalMailer;
-    this.#bulkMailer = bulkMailer;
+    this.#emailProvider = emailProvider;
     this.#renderer = renderer;
 
     const getSigninURL = (token: string) => {
@@ -657,19 +649,19 @@ export class MemberWelcomeEmailService {
 
   /** The most recipients `sendAutomationEmailBatch` takes in one call */
   getBatchSize(): number {
-    return this.#bulkMailer.getBatchSize();
+    return this.#emailProvider.getMaximumMessages();
   }
 
   // TODO(NY-1319) This isn't the right place for automation email sends. We
   // should do a refactor to get this out of here.
   /**
-   * Sends one automation email to a batch of recipients in one Mailgun call. The email is
-   * rendered once; each recipient's values go out as Mailgun recipient variables, and each
-   * recipient gets its own Message-Id, built from its step so a retry reuses it. Throws if the
-   * send request fails. A timeout does not rule out Mailgun having accepted the batch.
+   * Sends one automation email to a batch of recipients through the email provider. The email is
+   * rendered once and each recipient's values go to the provider alongside it, keyed by step so a
+   * retry gives the provider the same keys. Throws when the provider refuses the whole batch. A
+   * timeout does not rule out the provider having accepted it.
    *
    * `recipients` holds at most `getBatchSize()`, with no address twice. Resolves to each step's
-   * result by step ID; a step has a Mailgun Message-Id only when Mailgun sent it.
+   * result by step ID.
    */
   async sendAutomationEmailBatch({
     email,
@@ -694,16 +686,15 @@ export class MemberWelcomeEmailService {
         uuid: string;
       };
     }[];
-  }): Promise<Map<string, { mailgunMessageId?: string }>> {
-    const stepIdByAddress = new Map<string, string>();
+  }): Promise<Map<string, AutomationEmailSendResult>> {
     const lowercaseAddresses = new Set<string>();
-    for (const { stepId, member } of recipients) {
+    for (const { member } of recipients) {
       if (!member.email) {
         throw new errors.IncorrectUsageError({
           message: MESSAGES.MISSING_RECIPIENT_EMAIL,
         });
       }
-      // Mailgun keys recipient variables by address, so one address can't be two recipients.
+      // The provider takes each address once, so one address can't be two recipients.
       const lowercaseAddress = member.email.toLowerCase();
       if (lowercaseAddresses.has(lowercaseAddress)) {
         throw new errors.IncorrectUsageError({
@@ -711,7 +702,6 @@ export class MemberWelcomeEmailService {
         });
       }
       lowercaseAddresses.add(lowercaseAddress);
-      stepIdByAddress.set(member.email, stepId);
     }
 
     this.#logging.info(
@@ -754,70 +744,41 @@ export class MemberWelcomeEmailService {
       getSenderDetails(designSettingsJson),
     );
 
-    const tags = [AUTOMATION_EMAIL_TAG];
-    const mailgunTagFromConfig = this.#config.get('bulkEmail:mailgun:tag');
-    if (typeof mailgunTagFromConfig === 'string' && mailgunTagFromConfig.length > 0) {
-      tags.push(mailgunTagFromConfig);
+    // Without a provider nothing is sent, and the steps finish without a message to track.
+    if (!this.#emailProvider.isConfigured()) {
+      this.#logging.warn('Email provider is not configured');
+      return new Map(recipients.map(({ stepId }) => [stepId, { sent: true, messageId: null }]));
     }
 
     const { replacementDefinitions } = rendered;
-    const htmlEscapedIds = getHtmlEscapedIds(replacementDefinitions);
-    const recipientData: Record<string, Record<string, unknown>> = {};
-    for (const { stepId, member } of recipients) {
-      const recipient = { member, automationRunStepId: stepId };
-      recipientData[member.email] = createRecipientVariables(
-        replacementDefinitions.map((definition) => ({
-          id: definition.id,
-          value: definition.getValue(recipient),
-        })),
-        htmlEscapedIds,
-      );
-    }
-
-    // Save the Message-Id we put in the request so the poller can track each recipient.
-    // If Mailgun isn't configured, the client skips the request and never calls the builder.
-    const messageIdByAddress = new Map<string, string>();
-    await this.#bulkMailer.send(
-      {
-        subject: replaceTokensWithRecipientVariables(
-          rendered.subject,
-          replacementDefinitions,
-          'subject',
-        ),
-        html: replaceTokensWithRecipientVariables(rendered.html, replacementDefinitions, 'html'),
-        plaintext: replaceTokensWithRecipientVariables(
-          rendered.text,
-          replacementDefinitions,
-          'plaintext',
-        ),
-        ...senderOptions,
-        tags,
-        track_opens: trackOpens,
-        buildRecipientMessageId: ({
-          recipientEmail,
-          domain,
-        }: {
-          recipientEmail: string;
-          domain: string;
-        }) => {
-          const messageId = buildRecipientMessageId({
-            emailId: stepIdByAddress.get(recipientEmail),
-            recipientEmail,
-            domain,
-          });
-          messageIdByAddress.set(recipientEmail, messageId);
-          return messageId;
-        },
-      },
-      recipientData,
-      [],
-    );
+    const results = await this.#emailProvider.sendMessages({
+      stream: 'automations',
+      subject: rendered.subject,
+      html: rendered.html,
+      plaintext: rendered.text,
+      from: senderOptions.from,
+      replyTo: senderOptions.replyTo ?? null,
+      replacementDefinitions,
+      trackOpens,
+      recipients: recipients.map(({ stepId, member }) => {
+        const recipient = { member, automationRunStepId: stepId };
+        return {
+          key: stepId,
+          email: member.email,
+          replacements: replacementDefinitions.map((definition) => ({
+            id: definition.id,
+            value: definition.getValue(recipient),
+          })),
+        };
+      }),
+    });
 
     return new Map(
-      recipients.map(({ stepId, member }) => {
-        const mailgunMessageId = messageIdByAddress.get(member.email);
-        return [stepId, mailgunMessageId ? { mailgunMessageId } : {}];
-      }),
+      [...results].map(([stepId, result]): [string, AutomationEmailSendResult] =>
+        result.status === 'accepted'
+          ? [stepId, { sent: true, messageId: result.messageId }]
+          : [stepId, { sent: false, error: result.error }],
+      ),
     );
   }
 

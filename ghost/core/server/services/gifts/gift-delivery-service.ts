@@ -321,9 +321,9 @@ export class GiftDeliveryService {
       logging.error(
         {
           event: { name: 'gift_delivery.acceptance_failed' },
-          // The bulk mailer rejects with {error, messageData}; the rendered
-          // message and recipient must stay out of the logs
-          err: isMailgunRejection(err) ? err.error : err,
+          // An email provider's error never carries the rendered message or the recipient,
+          // which must stay out of the logs
+          err,
           deliveryId: delivery.id,
           giftId: delivery.giftId,
         },
@@ -520,8 +520,4 @@ export class GiftDeliveryService {
       );
     }
   }
-}
-
-function isMailgunRejection(err: unknown): err is { error: unknown; messageData: unknown } {
-  return typeof err === 'object' && err !== null && 'error' in err && 'messageData' in err;
 }

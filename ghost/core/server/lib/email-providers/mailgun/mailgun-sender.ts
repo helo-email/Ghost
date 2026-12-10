@@ -10,6 +10,7 @@ import { EmailProviderError, type EmailProviderFailure } from '../errors';
 import type { EmailSender, MessageResult } from '../sending';
 import {
   mailgunTags,
+  type MailgunApiClient,
   type MailgunMessage,
   type MailgunProviderOptions,
   type RecipientData,
@@ -18,29 +19,41 @@ import { MAILGUN_REMOVABLE_SUPPRESSIONS } from './mailgun-suppression-gateway';
 
 const HELP_URL = 'https://docs.ghost.org/newsletters/#bulk-email-configuration';
 
+/** The sender only sends, so it takes only the client's sending methods */
+type MailgunSenderOptions = Omit<MailgunProviderOptions, 'mailgunClient'> & {
+  mailgunClient: Pick<
+    MailgunApiClient,
+    'isConfigured' | 'getBatchSize' | 'getTargetDeliveryWindow' | 'send' | 'sendSingle'
+  >;
+};
+
 /**
  * Sends Ghost's email through Mailgun. It wraps `MailgunClient`, which still builds every request,
  * and turns Ghost's replacement tokens into Mailgun recipient variables. Every send is one request,
  * so a failed request fails every recipient in it.
  */
-export function createMailgunSender(options: MailgunProviderOptions): EmailSender {
+export function createMailgunSender(options: MailgunSenderOptions): EmailSender {
   const assertConfigured = () => {
     if (!options.mailgunClient.isConfigured()) {
       throw notConfiguredError();
     }
   };
 
-  /** Sends one request, and turns Mailgun refusing it into an `EmailProviderError` */
-  const send = async (
-    message: MailgunMessage,
-    recipientData: RecipientData,
+  /**
+   * Sends one request, and turns Mailgun refusing it into an `EmailProviderError`. Only a newsletter
+   * batch keeps the refused request in the error's details, since automation and gift errors are
+   * logged.
+   */
+  const request = async (
+    sendRequest: () => Promise<{ id: string | null } | null>,
+    { keepRequest }: { keepRequest: boolean },
   ): Promise<{ id: string | null }> => {
     let response: { id: string | null } | null;
     try {
-      response = await options.mailgunClient.send(message, recipientData, []);
+      response = await sendRequest();
     } catch (err) {
       if (isMailgunRejection(err)) {
-        throw providerError(err);
+        throw providerError(err, { keepRequest });
       }
       throw unexpectedError(err);
     }
@@ -49,6 +62,12 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
     }
     return response;
   };
+
+  const send = (
+    message: MailgunMessage,
+    recipientData: RecipientData,
+    requestOptions: { keepRequest: boolean },
+  ) => request(() => options.mailgunClient.send(message, recipientData, []), requestOptions);
 
   return {
     name: 'mailgun',
@@ -122,6 +141,7 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
             }),
         },
         recipientData,
+        { keepRequest: true },
       );
 
       // A response without an id, which Mailgun never sends, fails the batch as Ghost always has
@@ -198,6 +218,7 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
           },
         },
         recipientData,
+        { keepRequest: false },
       );
 
       return new Map(
@@ -214,19 +235,22 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
     async sendSingle(email) {
       assertConfigured();
 
-      const response = await send(
-        {
-          subject: email.subject,
-          html: email.html,
-          plaintext: email.plaintext,
-          from: email.from,
-          replyTo: email.replyTo ?? undefined,
-          tags: mailgunTags(options.config, 'gifts'),
-          disable_tracking: true,
-        },
-        { [email.to]: {} },
-      );
-      if (response.id === null) {
+      const message: MailgunMessage = {
+        subject: email.subject,
+        html: email.html,
+        plaintext: email.plaintext,
+        from: email.from,
+        replyTo: email.replyTo ?? undefined,
+        tags: mailgunTags(options.config, 'gifts'),
+        disable_tracking: true,
+      };
+      // A plain message: one recipient needs none of a batch's recipient variables
+      const response = await request(() => options.mailgunClient.sendSingle(message, email.to), {
+        keepRequest: false,
+      });
+      const messageId =
+        typeof response.id === 'string' ? normalizeMailgunMessageId(response.id) : '';
+      if (!messageId) {
         throw new EmailProviderError({
           provider: 'mailgun',
           failure: 'outcome-unknown',
@@ -236,7 +260,7 @@ export function createMailgunSender(options: MailgunProviderOptions): EmailSende
         });
       }
 
-      return { messageId: normalizeMailgunMessageId(response.id) };
+      return { messageId };
     },
   };
 }
@@ -282,10 +306,13 @@ export function failureForStatus(statusCode: number | null): EmailProviderFailur
  * status is the one mailgun.js reported, even for a request that got no response, while `failure`
  * goes by the response Mailgun actually gave.
  *
- * The details still hold the refused request, which holds every recipient's address and values,
- * because a failed newsletter batch has always saved them as its `error_data`.
+ * With `keepRequest`, the details still hold the refused request, which holds every recipient's
+ * address and values, because a failed newsletter batch has always saved them as its `error_data`.
  */
-function providerError({ error, messageData }: MailgunRejection): EmailProviderError {
+function providerError(
+  { error, messageData }: MailgunRejection,
+  { keepRequest }: { keepRequest: boolean },
+): EmailProviderError {
   const reportedStatus = typeof error.status === 'number' ? error.status : null;
   return new EmailProviderError({
     provider: 'mailgun',
@@ -295,7 +322,7 @@ function providerError({ error, messageData }: MailgunRejection): EmailProviderE
     providerCode: null,
     context: `Mailgun Error ${error.status}: ${error.details}`,
     help: HELP_URL,
-    errorDetails: JSON.stringify({ error, messageData }),
+    ...(keepRequest ? { errorDetails: JSON.stringify({ error, messageData }) } : {}),
   });
 }
 

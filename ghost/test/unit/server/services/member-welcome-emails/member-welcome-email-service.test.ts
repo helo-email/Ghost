@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import sinon from 'sinon';
 import { createLoggingFake } from '../../../../utils/logging-utils';
+import type { EmailProviderError } from '../../../../../core/server/lib/email-providers/errors';
+import type {
+  MailgunMessage,
+  RecipientData,
+} from '../../../../../core/server/lib/email-providers/mailgun/mailgun-api';
 
 // A fresh fake per test, which siteDependencies() hands the root.
 let logging: ReturnType<typeof createLoggingFake>;
@@ -17,6 +22,24 @@ const labs = require('../../../../../core/shared/labs');
 const lexicalLib = require('../../../../../core/server/lib/lexical');
 const { getSenderPolicy } = require('../../../../../core/legacy-registry/mail');
 const linkTracking = require('../../../../../core/server/services/link-tracking');
+const emailProvider = require('../../../../../core/server/services/email-provider').default;
+const config = require('../../../../../core/shared/config');
+const {
+  createMailgunEmailProvider,
+} = require('../../../../../core/server/lib/email-providers/mailgun/mailgun-email-provider');
+const {
+  recipientVerificationError,
+} = require('../../../../../core/server/services/email-service/recipient-accounting');
+
+/** The email provider boot builds, so stubs on MailgunClient still see each request */
+function defineEmailProvider() {
+  const provider = createMailgunEmailProvider({
+    mailgunClient: new MailgunClient({ config, settings: settingsCache }),
+    config,
+    recipientVerificationError,
+  });
+  sinon.stub(emailProvider, 'service').get(() => provider);
+}
 const {
   MemberWelcomeEmailRenderer,
 }: typeof import('../../../../../core/server/services/member-welcome-emails/member-welcome-email-renderer') = require('../../../../../core/server/services/member-welcome-emails/member-welcome-email-renderer');
@@ -137,6 +160,7 @@ describe('MemberWelcomeEmailService', function () {
   async function initRoot() {
     const on = sinon.stub(events, 'on');
     sinon.define(linkTracking, 'service', { addAutomationTrackingToUrl: sinon.stub() });
+    defineEmailProvider();
     try {
       await root.init(siteDependencies());
     } finally {
@@ -170,7 +194,17 @@ describe('MemberWelcomeEmailService', function () {
         .stub(models.Newsletter, 'getDefaultNewsletter')
         .resolves(newsletter('First'));
       sinon.stub(models.EmailDesignSetting, 'findOne').resolves(designSettings);
-      sendBulk = sinon.stub(MailgunClient.prototype, 'send').resolves({ id: '<bulk-id>' });
+      // Builds each recipient's Message-Id, as the real client does for a templated send
+      sendBulk = sinon
+        .stub(MailgunClient.prototype, 'send')
+        .callsFake(async (...args: unknown[]) => {
+          const [message, recipientData] = args as [MailgunMessage, RecipientData];
+          for (const recipientEmail of Object.keys(recipientData)) {
+            message.buildRecipientMessageId?.({ recipientEmail, domain: 'mg.example.com' });
+          }
+          return { id: null };
+        });
+      sinon.stub(MailgunClient.prototype, 'isConfigured').returns(true);
       // Start each case from freshly loaded content and sender options.
       await api.loadMemberWelcomeEmails();
       findAutomation.resetHistory();
@@ -301,7 +335,7 @@ describe('MemberWelcomeEmailService', function () {
       sinon.assert.calledOnceWithExactly(findDesign, { id: 'design-id' });
     });
 
-    it('returns an empty result for each step when Mailgun is not configured', async function () {
+    it('finishes each step without a message id when Mailgun is not configured', async function () {
       const result = await api.sendAutomationEmailBatch({
         ...automationEmail,
         email: { ...automationEmail.email, designSettingId: null },
@@ -311,12 +345,12 @@ describe('MemberWelcomeEmailService', function () {
       assert.deepEqual(
         result,
         new Map([
-          ['step-1', {}],
-          ['step-2', {}],
+          ['step-1', { sent: true, messageId: null }],
+          ['step-2', { sent: true, messageId: null }],
         ]),
       );
       sinon.assert.notCalled(sendTransactional);
-      sinon.assert.calledWithExactly(sharedLogging.warn, 'Mailgun is not configured');
+      sinon.assert.calledWithExactly(logging.warn, 'Email provider is not configured');
     });
   });
 
@@ -397,7 +431,7 @@ describe('MemberWelcomeEmailService', function () {
           .slice(0, 32)}@${DOMAIN}`;
         const own = variables[recipient.email];
         assert.equal(own.message_id, expectedMessageId);
-        assert.deepEqual(result.get(stepId), { mailgunMessageId: expectedMessageId });
+        assert.deepEqual(result.get(stepId), { sent: true, messageId: expectedMessageId });
         assert.equal(own.name, recipient.name);
         assert.equal(own.email, recipient.email);
         const unsubscribeUrl = new URL(own.list_unsubscribe);
@@ -440,11 +474,14 @@ describe('MemberWelcomeEmailService', function () {
       }
     });
 
-    it('rejects when the Mailgun call fails', async function () {
+    it('rejects with an email provider error, without the request, when the Mailgun call fails', async function () {
       createMessage.rejects(new Error('Mailgun is down'));
 
-      await assert.rejects(sendBatch(), ({ error }: { error: Error }) => {
-        return error.message === 'Mailgun is down';
+      await assert.rejects(sendBatch(), (err: EmailProviderError) => {
+        assert.equal(err.code, 'BULK_EMAIL_SEND_FAILED');
+        assert.equal(err.message, 'Mailgun is down');
+        assert.equal(err.errorDetails, undefined);
+        return true;
       });
     });
 

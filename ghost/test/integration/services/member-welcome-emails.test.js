@@ -204,7 +204,14 @@ describe('Member Welcome Emails Integration', function () {
 
   describe('Sending welcome emails', function () {
     beforeEach(function () {
-      sinon.stub(MailgunClient.prototype, 'send').resolves({ id: '<bulk-mailgun-message-id>' });
+      sinon.stub(MailgunClient.prototype, 'isConfigured').returns(true);
+      // Builds each recipient's Message-Id, as the real client does for a templated send
+      sinon.stub(MailgunClient.prototype, 'send').callsFake(async (message, recipientData) => {
+        for (const recipientEmail of Object.keys(recipientData)) {
+          message.buildRecipientMessageId?.({ recipientEmail, domain: 'mg.example.com' });
+        }
+        return { id: '<bulk-mailgun-message-id>' };
+      });
       sinon.stub(mailService.GhostMailer.prototype, 'send').resolves('Mail sent');
     });
 
@@ -598,7 +605,7 @@ describe('Member Welcome Emails Integration', function () {
 
       assert.deepEqual([...result.keys()], ['run-step-id']);
       assert.match(
-        result.get('run-step-id')?.mailgunMessageId,
+        result.get('run-step-id')?.messageId,
         /^run-step-id\.[a-f0-9]{32}@mg\.example\.com$/,
       );
     });
@@ -896,6 +903,7 @@ describe('Member Welcome Emails Integration', function () {
 
   describe('design settings', function () {
     beforeEach(function () {
+      sinon.stub(MailgunClient.prototype, 'isConfigured').returns(true);
       sinon.stub(MailgunClient.prototype, 'send').resolves({ id: '<bulk-mailgun-message-id>' });
       sinon.stub(mailService.GhostMailer.prototype, 'send').resolves('Mail sent');
     });
