@@ -31,15 +31,17 @@ setting.
 
 ## Email analytics
 
-Ghost uses Mailgun's Events API to collect newsletter delivery, open, and
-failure data. Aggregates are stored on `emails`, with recipient-level data in
+Ghost collects newsletter delivery, open, and failure data from the email
+provider's [event source](../../ghost/core/server/lib/email-providers/events.ts).
+Mailgun is the only provider, and its event source reads Mailgun's Events API.
+Aggregates are stored on `emails`, with recipient-level data in
 `email_recipients`.
 
 “Sent” and “delivered” are different. Sent means Ghost processed the email
-batch. Delivered means Ghost received a delivery event from Mailgun.
+batch. Delivered means Ghost received a delivery event from the provider.
 
-The email analytics job polls Mailgun regularly. It fetches recent events first,
-then uses a delayed missing-events pass because Mailgun events do not always
+The email analytics job polls the provider regularly. It fetches recent events
+first, then uses a delayed missing-events pass because events do not always
 arrive in order. Progress is stored so the job can continue from its previous
 position.
 

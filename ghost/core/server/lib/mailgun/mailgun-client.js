@@ -11,6 +11,31 @@ const {
 
 const DEFAULT_BATCH_SIZE = 1000;
 
+/**
+ * Records how long a Mailgun request took under two names: the Mailgun name that existing
+ * dashboards and alerts read, and the provider-neutral name that every email provider emits,
+ * labelled with the provider so one dashboard can compare them.
+ *
+ * @param {Object} options
+ * @param {string} options.mailgunName
+ * @param {string} options.providerName
+ * @param {number} options.startTime - When the request started, from `Date.now()`
+ * @param {number} [options.statusCode] - The HTTP status, when the request got a response
+ */
+function recordRequestMetric({ mailgunName, providerName, startTime, statusCode }) {
+  const value = Date.now() - startTime;
+
+  metrics.metric(mailgunName, {
+    value,
+    statusCode,
+  });
+  metrics.metric(providerName, {
+    value,
+    statusCode,
+    provider: 'mailgun',
+  });
+}
+
 module.exports = class MailgunClient {
   #config;
   #settings;
@@ -145,8 +170,10 @@ module.exports = class MailgunClient {
       }
 
       const response = await mailgunInstance.messages.create(mailDomain, messageData);
-      metrics.metric('mailgun-send-mail', {
-        value: Date.now() - startTime,
+      recordRequestMetric({
+        mailgunName: 'mailgun-send-mail',
+        providerName: 'email-provider-send',
+        startTime,
         statusCode: 200,
       });
 
@@ -156,8 +183,10 @@ module.exports = class MailgunClient {
       };
     } catch (error) {
       logging.error(error);
-      metrics.metric('mailgun-send-mail', {
-        value: Date.now() - startTime,
+      recordRequestMetric({
+        mailgunName: 'mailgun-send-mail',
+        providerName: 'email-provider-send',
+        startTime,
         statusCode: error.status,
       });
       return Promise.reject({ error, messageData });
@@ -208,15 +237,19 @@ module.exports = class MailgunClient {
     const startTime = Date.now();
     try {
       const response = await mailgunInstance.messages.create(this.#getConfig().domain, messageData);
-      metrics.metric('mailgun-send-mail', {
-        value: Date.now() - startTime,
+      recordRequestMetric({
+        mailgunName: 'mailgun-send-mail',
+        providerName: 'email-provider-send',
+        startTime,
         statusCode: 200,
       });
       return { id: response.id };
     } catch (error) {
       logging.error(error);
-      metrics.metric('mailgun-send-mail', {
-        value: Date.now() - startTime,
+      recordRequestMetric({
+        mailgunName: 'mailgun-send-mail',
+        providerName: 'email-provider-send',
+        startTime,
         statusCode: error.status,
       });
       return Promise.reject({ error, messageData });
@@ -232,14 +265,18 @@ module.exports = class MailgunClient {
     const startTime = Date.now();
     try {
       const page = await mailgunInstance.events.get(domain, mailgunOptions);
-      metrics.metric('mailgun-get-events', {
-        value: Date.now() - startTime,
+      recordRequestMetric({
+        mailgunName: 'mailgun-get-events',
+        providerName: 'email-provider-get-events',
+        startTime,
         statusCode: 200,
       });
       return page;
     } catch (error) {
-      metrics.metric('mailgun-get-events', {
-        value: Date.now() - startTime,
+      recordRequestMetric({
+        mailgunName: 'mailgun-get-events',
+        providerName: 'email-provider-get-events',
+        startTime,
         statusCode: error.status,
       });
       throw error;

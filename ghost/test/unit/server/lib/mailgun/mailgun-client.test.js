@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const nock = require('nock');
 const sinon = require('sinon');
 const logging = require('@tryghost/logging');
+const metrics = require('@tryghost/metrics');
 
 // module under test
 const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-client');
@@ -1319,6 +1320,158 @@ describe('MailgunClient', function () {
       assert.equal(firstPageMock.isDone(), true);
       assert.equal(secondPageMock.isDone(), true);
       sinon.assert.calledTwice(batchHandler); // one per page
+    });
+  });
+
+  describe('request metrics', function () {
+    let metric;
+
+    /** A request's duration, as both the Mailgun name and the provider-neutral name record it. */
+    function requestMetrics({ mailgunName, providerName, statusCode }) {
+      return [
+        [
+          mailgunName,
+          {
+            value: sinon.match.number,
+            statusCode,
+          },
+        ],
+        [
+          providerName,
+          {
+            value: sinon.match.number,
+            statusCode,
+            provider: 'mailgun',
+          },
+        ],
+      ];
+    }
+
+    function assertMetrics(expected) {
+      assert.equal(metric.callCount, expected.length);
+      expected.forEach((args, index) =>
+        sinon.assert.calledWithExactly(metric.getCall(index), ...args),
+      );
+    }
+
+    beforeEach(function () {
+      metric = sinon.stub(metrics, 'metric');
+      sinon
+        .stub(config, 'get')
+        .withArgs('bulkEmail')
+        .returns({
+          mailgun: {
+            apiKey: 'apiKey',
+            domain: 'domain.com',
+            baseUrl: 'https://api.mailgun.net/v3',
+          },
+          batchSize: 1000,
+        });
+    });
+
+    const message = {
+      subject: 'Test Subject',
+      from: 'from@example.com',
+      html: '<p>Test Content</p>',
+      plaintext: 'Test Content',
+    };
+    const recipientData = {
+      'test@example.com': {
+        name: 'Test User',
+      },
+    };
+
+    it('records a send under both names', async function () {
+      nock('https://api.mailgun.net')
+        .post('/v3/domain.com/messages')
+        .replyWithFile(200, `${__dirname}/fixtures/send-success.json`, {
+          'Content-Type': 'application/json',
+        });
+
+      await new MailgunClient({ config, settings }).send(message, recipientData, []);
+
+      assertMetrics(
+        requestMetrics({
+          mailgunName: 'mailgun-send-mail',
+          providerName: 'email-provider-send',
+          statusCode: 200,
+        }),
+      );
+    });
+
+    it('records a failed send under both names with its status', async function () {
+      sinon.stub(logging, 'error');
+      nock('https://api.mailgun.net').post('/v3/domain.com/messages').reply(400, {
+        message: 'Bad request',
+      });
+
+      await assert.rejects(
+        new MailgunClient({ config, settings }).send(message, recipientData, []),
+      );
+
+      assertMetrics(
+        requestMetrics({
+          mailgunName: 'mailgun-send-mail',
+          providerName: 'email-provider-send',
+          statusCode: 400,
+        }),
+      );
+    });
+
+    it('records a single send under both names', async function () {
+      nock('https://api.mailgun.net')
+        .post('/v3/domain.com/messages')
+        .replyWithFile(200, `${__dirname}/fixtures/send-success.json`, {
+          'Content-Type': 'application/json',
+        });
+
+      await new MailgunClient({ config, settings }).sendSingle(message, 'test@example.com');
+
+      assertMetrics(
+        requestMetrics({
+          mailgunName: 'mailgun-send-mail',
+          providerName: 'email-provider-send',
+          statusCode: 200,
+        }),
+      );
+    });
+
+    it('records each events page under both names', async function () {
+      nock('https://api.mailgun.net')
+        .get('/v3/domain.com/events')
+        .query(MAILGUN_OPTIONS)
+        .replyWithFile(200, `${__dirname}/fixtures/empty.json`, {
+          'Content-Type': 'application/json',
+        });
+
+      await new MailgunClient({ config, settings }).fetchEvents(MAILGUN_OPTIONS, async () => {});
+
+      assertMetrics(
+        requestMetrics({
+          mailgunName: 'mailgun-get-events',
+          providerName: 'email-provider-get-events',
+          statusCode: 200,
+        }),
+      );
+    });
+
+    it('records a failed events page under both names with its status', async function () {
+      nock('https://api.mailgun.net')
+        .get('/v3/domain.com/events')
+        .query(MAILGUN_OPTIONS)
+        .reply(500);
+
+      await assert.rejects(
+        new MailgunClient({ config, settings }).fetchEvents(MAILGUN_OPTIONS, async () => {}),
+      );
+
+      assertMetrics(
+        requestMetrics({
+          mailgunName: 'mailgun-get-events',
+          providerName: 'email-provider-get-events',
+          statusCode: 500,
+        }),
+      );
     });
   });
 

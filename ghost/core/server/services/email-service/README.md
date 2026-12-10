@@ -1,8 +1,10 @@
 # Email service
 
 Renders newsletter emails, splits them into recipient batches, and submits the
-batches to the configured email provider. Domain terms live in
-[CONTEXT.md](CONTEXT.md).
+batches to the configured email provider through its
+[`EmailSender`](../../lib/email-providers/sending.ts) port. Boot builds the
+provider in the [email provider service](../email-provider/index.ts); Mailgun is
+the only provider. Domain terms live in [CONTEXT.md](CONTEXT.md).
 
 ## Job lifecycle
 
@@ -280,9 +282,11 @@ another observation of the same problem, not additional lost recipients.
 
 Successful accounted batches emit `email.batch.submitted` at info level with
 `email_id`, `batch_id`, `recipient_count`, `submitted_count`,
-`submission_excluded_count`, and `mailgun_message_id`. With Mailgun the message
-ID is null, because each recipient gets their own Message-Id and Mailgun returns
-no single ID for the batch. A recipient's Message-Id is
+`submission_excluded_count`, and `mailgun_message_id`. That field, like the
+`email_batches` column it is saved to, keeps its Mailgun name but holds whatever
+ID the provider returns for the batch, and is null when the provider returns
+none. Mailgun returns none, because each recipient gets their own Message-Id.
+The Mailgun provider builds a recipient's Message-Id as
 `<email_id>.<hash>@<sending domain>`, where `<hash>` is the first 32 hex
 characters of the SHA-256 of `<email_id>:<recipient address>` and the domain is
 the Mailgun domain the batch was sent from, so a send can be found in Mailgun by
@@ -301,7 +305,7 @@ are reported to Sentry. A selected member no longer found instead emits
 Sentry reporting. Both paths include `email_id`, `member_id`, `reason`, and the
 preparation attempt or submission batch ID. Exclusions do not
 trigger the discrepancy event because the recipient is accounted for. These records cover discrepancies Ghost can verify; they do not independently
-measure Mailgun acceptance or delivery, including uncertain POST outcomes.
+measure provider acceptance or delivery, including uncertain POST outcomes.
 
 ## Benchmarking preparation
 
