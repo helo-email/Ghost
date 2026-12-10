@@ -401,4 +401,89 @@ describe('Mailgun email provider', function () {
       assert.equal(err.statusCode, 400);
     });
   });
+
+  describe('an automation or gift send the client fails', function () {
+    /** Sends one automation email or gift through a client whose sends throw `thrown` */
+    async function failedSend(method: 'sendMessages' | 'sendSingle', thrown: unknown) {
+      const fail = async () => {
+        throw thrown;
+      };
+      const mailgunClient = {
+        isConfigured: () => true,
+        getBatchSize: () => 1000,
+        send: fail,
+        sendSingle: fail,
+      } as unknown as MailgunApiClient;
+      const sender = createMailgunSender({
+        mailgunClient,
+        config: { get: () => undefined },
+        recipientVerificationError: () => new Error('unexpected'),
+      });
+      const content = {
+        from: 'site@example.com',
+        replyTo: null,
+        subject: 'Hello',
+        html: '<p>Hello</p>',
+        plaintext: 'Hello',
+      };
+      const sending =
+        method === 'sendMessages'
+          ? sender.sendMessages({
+              ...content,
+              stream: 'automations',
+              replacementDefinitions: [],
+              trackOpens: false,
+              recipients: [
+                {
+                  key: 'step-1',
+                  email: 'member@example.com',
+                  replacements: [],
+                },
+              ],
+            })
+          : sender.sendSingle({
+              ...content,
+              stream: 'gifts',
+              to: 'member@example.com',
+            });
+      return sending.then(
+        () => assert.fail('the send should fail'),
+        (err: unknown) => err as Error & Record<string, unknown>,
+      );
+    }
+
+    function assertKeepsStackOf(err: Error, cause: Error) {
+      for (const frame of cause.stack!.split('\n').slice(1)) {
+        assert.ok(err.stack?.includes(frame), `the error's stack should include ${frame}`);
+      }
+    }
+
+    for (const method of ['sendMessages', 'sendSingle'] as const) {
+      it(`${method} keeps a refusal's stack for the logs, without the request`, async function () {
+        const refusal = Object.assign(new Error('Forbidden'), {
+          status: 403,
+          details: 'Domain not allowed',
+        });
+
+        const err = await failedSend(method, {
+          error: refusal,
+          messageData: { to: ['member@example.com'] },
+        });
+
+        assert.equal(err.message, 'Forbidden: Domain not allowed');
+        assertKeepsStackOf(err, refusal);
+        assert.equal('messageData' in err, false);
+        assert.equal(err.errorDetails, undefined);
+      });
+
+      it(`${method} keeps the stack of an error that is not a Mailgun refusal`, async function () {
+        const thrown = new Error('Socket closed');
+
+        const err = await failedSend(method, thrown);
+
+        assert.equal(err.message, 'Socket closed');
+        assertKeepsStackOf(err, thrown);
+      });
+    }
+  });
 });

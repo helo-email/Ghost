@@ -40,22 +40,21 @@ export function createMailgunSender(options: MailgunSenderOptions): EmailSender 
   };
 
   /**
-   * Sends one request, and turns Mailgun refusing it into an `EmailProviderError`. Only a newsletter
-   * batch keeps the refused request in the error's details, since automation and gift errors are
-   * logged.
+   * Sends one request, and turns its failure into an `EmailProviderError`, shaped for how the
+   * caller reports it (see `ReportedAs`).
    */
   const request = async (
     sendRequest: () => Promise<{ id: string | null } | null>,
-    { keepRequest }: { keepRequest: boolean },
+    { reportedAs }: { reportedAs: ReportedAs },
   ): Promise<{ id: string | null }> => {
     let response: { id: string | null } | null;
     try {
       response = await sendRequest();
     } catch (err) {
       if (isMailgunRejection(err)) {
-        throw providerError(err, { keepRequest });
+        throw providerError(err, { reportedAs });
       }
-      throw unexpectedError(err);
+      throw unexpectedError(err, { reportedAs });
     }
     if (response === null) {
       throw notConfiguredError();
@@ -66,7 +65,7 @@ export function createMailgunSender(options: MailgunSenderOptions): EmailSender 
   const send = (
     message: MailgunMessage,
     recipientData: RecipientData,
-    requestOptions: { keepRequest: boolean },
+    requestOptions: { reportedAs: ReportedAs },
   ) => request(() => options.mailgunClient.send(message, recipientData, []), requestOptions);
 
   return {
@@ -141,14 +140,15 @@ export function createMailgunSender(options: MailgunSenderOptions): EmailSender 
             }),
         },
         recipientData,
-        { keepRequest: true },
+        { reportedAs: 'saved' },
       );
 
       // A response without an id, which Mailgun never sends, fails the batch as Ghost always has
       if (response.id !== null && typeof response.id !== 'string') {
-        throw unexpectedError({
-          message: 'Mailgun accepted the batch without returning a message id',
-        });
+        throw unexpectedError(
+          { message: 'Mailgun accepted the batch without returning a message id' },
+          { reportedAs: 'saved' },
+        );
       }
 
       return {
@@ -218,7 +218,7 @@ export function createMailgunSender(options: MailgunSenderOptions): EmailSender 
           },
         },
         recipientData,
-        { keepRequest: false },
+        { reportedAs: 'logged' },
       );
 
       return new Map(
@@ -246,7 +246,7 @@ export function createMailgunSender(options: MailgunSenderOptions): EmailSender 
       };
       // A plain message: one recipient needs none of a batch's recipient variables
       const response = await request(() => options.mailgunClient.sendSingle(message, email.to), {
-        keepRequest: false,
+        reportedAs: 'logged',
       });
       const messageId =
         typeof response.id === 'string' ? normalizeMailgunMessageId(response.id) : '';
@@ -302,16 +302,24 @@ export function failureForStatus(statusCode: number | null): EmailProviderFailur
 }
 
 /**
+ * How the caller reports a failed send, which decides what its error carries. A newsletter batch's
+ * error is `saved` as the batch's error: it keeps the request in its details, and no cause, as it
+ * always has. Automation and gift errors are `logged`: they keep Mailgun's own error as their
+ * cause, for its stack and details, and never the request, which the logger would write out.
+ */
+type ReportedAs = 'saved' | 'logged';
+
+/**
  * Keeps the status, context and details Ghost has always saved for a refused Mailgun request. The
  * status is the one mailgun.js reported, even for a request that got no response, while `failure`
  * goes by the response Mailgun actually gave.
  *
- * With `keepRequest`, the details still hold the refused request, which holds every recipient's
- * address and values, because a failed newsletter batch has always saved them as its `error_data`.
+ * A saved error's details still hold the refused request, which holds every recipient's address
+ * and values, because a failed newsletter batch has always saved them as its `error_data`.
  */
 function providerError(
   { error, messageData }: MailgunRejection,
-  { keepRequest }: { keepRequest: boolean },
+  { reportedAs }: { reportedAs: ReportedAs },
 ): EmailProviderError {
   const reportedStatus = typeof error.status === 'number' ? error.status : null;
   return new EmailProviderError({
@@ -322,7 +330,9 @@ function providerError(
     providerCode: null,
     context: `Mailgun Error ${error.status}: ${error.details}`,
     help: HELP_URL,
-    ...(keepRequest ? { errorDetails: JSON.stringify({ error, messageData }) } : {}),
+    ...(reportedAs === 'saved'
+      ? { errorDetails: JSON.stringify({ error, messageData }) }
+      : { err: asError(error) }),
   });
 }
 
@@ -331,7 +341,10 @@ function providerError(
  * has always saved these with the error's message, its context or "Mailgun Error", and no status.
  * Whether the request reached Mailgun isn't known.
  */
-function unexpectedError(err: unknown): EmailProviderError {
+function unexpectedError(
+  err: unknown,
+  { reportedAs }: { reportedAs: ReportedAs },
+): EmailProviderError {
   const error: { message?: unknown; details?: unknown; context?: unknown } =
     typeof err === 'object' && err !== null ? err : {};
   return new EmailProviderError({
@@ -341,7 +354,13 @@ function unexpectedError(err: unknown): EmailProviderError {
     statusCode: null,
     providerCode: null,
     context: typeof error.context === 'string' && error.context ? error.context : 'Mailgun Error',
+    ...(reportedAs === 'logged' ? { err: asError(err) } : {}),
   });
+}
+
+/** The original error, when there is one, so a logged error keeps its stack */
+function asError(value: unknown): Error | undefined {
+  return value instanceof Error ? value : undefined;
 }
 
 /** The error's message and details, or "Mailgun Error" when it has no message */
