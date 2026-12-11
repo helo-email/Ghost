@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import sinon from 'sinon';
@@ -15,11 +16,13 @@ import {
   isIncorrectUsage,
   manyMembers,
   memberCalled,
+  messageBatch,
+  singleEmail,
 } from '../../../../../utils/email-provider-contract/fixtures';
 import { HELO_CHANNEL_ID, createHeloHarness, type HeloHarness } from './helo-harness';
 
 /** The parts of a provider the Helo sender doesn't have yet, whose contract tests are skipped */
-const NOT_BUILT = ['sendMessages', 'sendSingle', 'events', 'suppressions'];
+const NOT_BUILT = ['events', 'suppressions'];
 
 const SEND_OPTIONS = { openTrackingEnabled: false, clickTrackingEnabled: false };
 
@@ -45,7 +48,7 @@ describe('Helo sender', function () {
 
   describe('sendBatch', function () {
     it('sends the broadcast in the golden file', async function () {
-      const { sender, sendRequests } = setup({ tag: 'site 1234' });
+      const { provider: sender, sendRequests } = setup({ tag: 'site 1234' });
       const batch = batchEmail([
         ADA,
         memberCalled(MARKUP_NAME, 4),
@@ -68,7 +71,7 @@ describe('Helo sender', function () {
     });
 
     it('sends a test email with a key of its own, and nothing tying it to an email', async function () {
-      const { sender, sendRequests } = setup();
+      const { provider: sender, sendRequests } = setup();
 
       await sender.sendBatch(batchEmail([ADA], { emailId: null }), SEND_OPTIONS);
 
@@ -79,7 +82,7 @@ describe('Helo sender', function () {
     });
 
     it('answers a retried batch with the broadcast it already sent', async function () {
-      const { sender, sendRequests } = setup();
+      const { provider: sender, sendRequests } = setup();
       const options = { ...SEND_OPTIONS, batchId: 'batch-1' };
 
       const first = await sender.sendBatch(batchEmail([ADA, GRACE]), options);
@@ -90,7 +93,7 @@ describe('Helo sender', function () {
     });
 
     it("doesn't know the outcome when a retried batch's content changed", async function () {
-      const { sender } = setup();
+      const { provider: sender } = setup();
       const options = { ...SEND_OPTIONS, batchId: 'batch-1' };
       await sender.sendBatch(batchEmail([ADA, GRACE]), options);
 
@@ -101,7 +104,7 @@ describe('Helo sender', function () {
     });
 
     it('refuses a domain override, since Helo sends from the channel’s domains', async function () {
-      const { sender, deliveries } = setup();
+      const { provider: sender, deliveries } = setup();
 
       await assert.rejects(
         sender.sendBatch(
@@ -114,10 +117,10 @@ describe('Helo sender', function () {
     });
 
     it('takes 10,000 recipients at a time, or bulkEmail.batchSize', async function () {
-      assert.equal(setup().sender.getMaximumRecipients(), 10_000);
+      assert.equal(setup().provider.getMaximumRecipients(), 10_000);
       await harness?.close();
 
-      const { sender, deliveries } = setup({ batchSize: 2 });
+      const { provider: sender, deliveries } = setup({ batchSize: 2 });
       assert.equal(sender.getMaximumRecipients(), 2);
       await assert.rejects(
         sender.sendBatch(batchEmail(manyMembers(3)), SEND_OPTIONS),
@@ -127,9 +130,107 @@ describe('Helo sender', function () {
     });
   });
 
+  describe('sendMessages', function () {
+    it('sends each recipient the message in the golden file', async function () {
+      const { provider: sender, sendRequests } = setup({ tag: 'site 1234' });
+
+      const results = await sender.sendMessages(messageBatch([ADA]));
+
+      const [request] = sendRequests();
+      assert.equal(request.path, '/send/broadcast/message');
+      assert.deepEqual(request.body, readFixture('send-message-request.json'));
+      assert.equal(request.headers['x-helo-channel-id'], HELO_CHANNEL_ID);
+      assert.equal(results.get(`step-${ADA.uuid}`)?.status, 'accepted');
+    });
+
+    it("leaves open tracking off when the batch doesn't track opens", async function () {
+      const { provider: sender, sendRequests } = setup();
+
+      await sender.sendMessages(messageBatch([ADA], { trackOpens: false }));
+
+      assert.deepEqual(sendRequests()[0].body.tracking, { opens: false, links: false });
+    });
+
+    it('uses a short recipient key as the idempotency key, and hashes a long one to fit', async function () {
+      const { provider: sender, sendRequests } = setup();
+      const long = `step-${'x'.repeat(40)}`;
+
+      await sender.sendMessages(
+        messageBatch([
+          { ...ADA, key: 'step-1' },
+          { ...GRACE, key: long },
+        ]),
+      );
+
+      const keys = sendRequests().map(({ headers }) => headers['x-helo-idempotency-key']);
+      assert.deepEqual(
+        keys.toSorted(),
+        ['step-1', crypto.createHash('sha256').update(long).digest('hex').slice(0, 32)].toSorted(),
+      );
+    });
+
+    it('fails a suppressed recipient without logging it, and sends to the others', async function () {
+      const { provider: sender, suppress, deliveries, loggedErrors } = setup();
+      suppress(GRACE.email);
+
+      const results = await sender.sendMessages(messageBatch([ADA, GRACE]));
+
+      const suppressed = results.get(`step-${GRACE.uuid}`);
+      assert.equal(suppressed?.status, 'failed');
+      assert.equal(suppressed.error.providerCode, 'recipients_suppressed');
+      assert.equal(suppressed.error.failure, 'permanent');
+      assert.equal(results.get(`step-${ADA.uuid}`)?.status, 'accepted');
+      assert.deepEqual(
+        deliveries().map(({ to }) => to),
+        [ADA.email],
+      );
+      assert.deepEqual(loggedErrors(), []);
+    });
+
+    it('refuses a channel in helo unsubscribe mode before sending anything', async function () {
+      const { provider: sender, setUnsubscribeMode, deliveries } = setup();
+      setUnsubscribeMode('helo');
+
+      const error = await rejection(sender.sendMessages(messageBatch([ADA, GRACE])));
+
+      assert.equal(error.failure, 'permanent');
+      assert.deepEqual(deliveries(), []);
+    });
+
+    it('takes 100 messages at a time', async function () {
+      const { provider: sender, deliveries } = setup();
+
+      assert.equal(sender.getMaximumMessages(), 100);
+      await assert.rejects(sender.sendMessages(messageBatch(manyMembers(101))), isIncorrectUsage);
+      assert.deepEqual(deliveries(), []);
+    });
+  });
+
+  describe('sendSingle', function () {
+    it('sends the transactional email in the golden file', async function () {
+      const { provider: sender, sendRequests } = setup({ tag: 'site 1234' });
+
+      await sender.sendSingle(singleEmail());
+
+      const [request] = sendRequests();
+      assert.equal(request.path, '/send/transactional');
+      assert.deepEqual(request.body, readFixture('send-transactional-request.json'));
+    });
+
+    it("doesn't read the channel, since its unsubscribe mode doesn't apply", async function () {
+      const { provider: sender, setUnsubscribeMode, deliveries, channelReads } = setup();
+      setUnsubscribeMode('helo');
+
+      await sender.sendSingle(singleEmail());
+
+      assert.equal(channelReads(), 0);
+      assert.equal(deliveries().length, 1);
+    });
+  });
+
   describe('channel check', function () {
     it('sends through a channel in external unsubscribe mode', async function () {
-      const { sender, setUnsubscribeMode, deliveries } = setup();
+      const { provider: sender, setUnsubscribeMode, deliveries } = setup();
       setUnsubscribeMode('external');
 
       await sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS);
@@ -139,7 +240,7 @@ describe('Helo sender', function () {
 
     for (const mode of ['helo', null]) {
       it(`refuses to send through a channel in ${mode ?? 'the default'} unsubscribe mode`, async function () {
-        const { sender, setUnsubscribeMode, deliveries } = setup();
+        const { provider: sender, setUnsubscribeMode, deliveries } = setup();
         setUnsubscribeMode(mode);
 
         const error = await rejection(sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS));
@@ -151,7 +252,7 @@ describe('Helo sender', function () {
     }
 
     it('asks for Channels: Read when the API key cannot read the channel', async function () {
-      const { sender, failChannelRead, deliveries } = setup();
+      const { provider: sender, failChannelRead, deliveries } = setup();
       failChannelRead(403);
 
       const error = await rejection(sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS));
@@ -163,7 +264,7 @@ describe('Helo sender', function () {
     });
 
     it("finds a channel-scoped API key's channel when config names none", async function () {
-      const { sender, sendRequests, channelReads } = setup({ channelInConfig: false });
+      const { provider: sender, sendRequests, channelReads } = setup({ channelInConfig: false });
 
       await sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS);
 
@@ -172,7 +273,7 @@ describe('Helo sender', function () {
     });
 
     it('asks for a channel id when the API key can use several channels', async function () {
-      const { sender, deliveries } = setup({ channelInConfig: false, accountKey: true });
+      const { provider: sender, deliveries } = setup({ channelInConfig: false, accountKey: true });
 
       const error = await rejection(sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS));
 
@@ -183,7 +284,7 @@ describe('Helo sender', function () {
 
     it('reads the channel once for a newsletter’s batches, and again five minutes later', async function () {
       const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
-      const { sender, channelReads } = setup();
+      const { provider: sender, channelReads } = setup();
 
       await sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS);
       await sender.sendBatch(batchEmail([GRACE]), SEND_OPTIONS);
@@ -195,7 +296,7 @@ describe('Helo sender', function () {
     });
 
     it('reads the channel again after a failed check', async function () {
-      const { sender, setUnsubscribeMode, deliveries, channelReads } = setup();
+      const { provider: sender, setUnsubscribeMode, deliveries, channelReads } = setup();
       setUnsubscribeMode('helo');
       await rejection(sender.sendBatch(batchEmail([ADA]), SEND_OPTIONS));
 

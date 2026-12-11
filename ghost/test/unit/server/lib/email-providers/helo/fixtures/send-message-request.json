@@ -1,0 +1,34 @@
+{
+  "from": {
+    "email": "hello@site.example.com",
+    "name": "Site"
+  },
+  "to": [
+    {
+      "email": "member-1@example.com"
+    }
+  ],
+  "template": {
+    "subject": "Welcome, {{ g_name }}",
+    "html": "<p>Hi {{ g_name_html }}</p><p>Literal {{ title }} and {% if paid %} stay as written.</p><a href=\"{{ g_list_unsubscribe }}\">Unsubscribe</a><img src=\"https://site.example.com/r/{{ g_uuid }}\">",
+    "text": "Hi {{ g_name }}\n\nLiteral {{ title }} stays.\n\nUnsubscribe: {{ g_list_unsubscribe }}",
+    "mode": "simple",
+    "inlineStyles": false,
+    "data": {
+      "g_name": "Ada",
+      "g_name_html": "Ada",
+      "g_uuid": "7a1b8f0e-0000-4000-8000-000000000001",
+      "g_list_unsubscribe": "https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000001&key=k-7a1b8f0e-0000-4000-8000-000000000001&newsletter=n1"
+    }
+  },
+  "headers": {
+    "Auto-Submitted": "auto-generated",
+    "X-Auto-Response-Suppress": "OOF, AutoReply",
+    "List-Unsubscribe": "<https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000001&key=k-7a1b8f0e-0000-4000-8000-000000000001&newsletter=n1>"
+  },
+  "tags": ["automation-email", "site-1234"],
+  "tracking": {
+    "opens": true,
+    "links": false
+  }
+}

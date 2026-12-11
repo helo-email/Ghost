@@ -1,9 +1,5 @@
 import Helo, { ApiError } from '@helo-email/sdk';
-import type {
-  SendBroadcastRequest,
-  SendMessageAcceptedResponse,
-  SendMessageRequest,
-} from '@helo-email/sdk';
+import type { SendBroadcastRequest, SendMessageRequest } from '@helo-email/sdk';
 import type { Logger } from '#foundation/logging';
 import type { Metrics } from '#foundation/metrics';
 import { EmailProviderError, type EmailProviderFailure } from '../errors';
@@ -40,16 +36,15 @@ export type HeloAccepted = {
   /** The broadcast id for a broadcast, otherwise the message id */
   readonly id: string;
   readonly delayed: boolean;
-  /** Recipients Helo dropped because they are suppressed. Single sends only */
-  readonly suppressions: readonly string[];
 };
 
 export type HeloSendOptions = {
   /**
    * Helo returns its first answer to a repeated key instead of sending again. Derive it from
-   * what is being sent, such as the batch id, so a retry after an unknown outcome is safe.
+   * what is being sent, such as the batch id, so a retry after an unknown outcome is safe. Without
+   * one, the SDK makes a random key, which suits a send that is never retried.
    */
-  idempotencyKey: string;
+  idempotencyKey?: string;
 };
 
 export type HeloApi = {
@@ -58,7 +53,11 @@ export type HeloApi = {
   getConfig(): HeloConfig | null;
   /** `POST /send/broadcast`: one newsletter batch */
   sendBroadcast(request: SendBroadcastRequest, options: HeloSendOptions): Promise<HeloAccepted>;
-  /** `POST /send/broadcast/message` or `/send/transactional`: one message */
+  /**
+   * `POST /send/broadcast/message` or `/send/transactional`: one message. Doesn't log a
+   * `recipients_suppressed` refusal, which is routine when the message has one recipient, so the
+   * caller reports it.
+   */
   sendMessage(
     mailType: 'broadcast' | 'transactional',
     request: SendMessageRequest,
@@ -110,6 +109,9 @@ const SDK_RETRIES = 2;
  */
 const SEND = { retry: false };
 
+/** Helo's code for a send refused because every recipient is suppressed */
+export const RECIPIENTS_SUPPRESSED = 'recipients_suppressed';
+
 /**
  * Tags as Helo takes them: other characters become `-`, and duplicates and any past the fifth are
  * dropped. Helo writes tags into message headers in plain text, so they must never hold anything
@@ -159,7 +161,10 @@ export function createHeloApi({ getConfig, userAgent, logging, metrics }: HeloAp
   async function request<T>(
     metric: HeloMetric | null,
     call: (helo: HeloClient, config: HeloConfig) => Promise<T>,
-    { retry = true }: { retry?: boolean } = {},
+    {
+      retry = true,
+      logged = () => true,
+    }: { retry?: boolean; logged?: (error: EmailProviderError) => boolean } = {},
   ): Promise<T> {
     const config = getConfig();
     if (!config) {
@@ -182,7 +187,9 @@ export function createHeloApi({ getConfig, userAgent, logging, metrics }: HeloAp
       const statusCode = err instanceof ApiError ? err.code : null;
       record(metric, startTime, statusCode);
       const providerError = heloProviderError(err);
-      logging.error(providerError);
+      if (logged(providerError)) {
+        logging.error(providerError);
+      }
       throw providerError;
     }
   }
@@ -210,16 +217,9 @@ export function createHeloApi({ getConfig, userAgent, logging, metrics }: HeloAp
           ? helo.sending.sendBroadcastMessage(body, options)
           : helo.sending.sendTransactional(body, options);
       },
-      SEND,
+      { ...SEND, logged: ({ providerCode }) => providerCode !== RECIPIENTS_SUPPRESSED },
     );
-    const accepted = readAccepted(response, 'messageId');
-    const suppressions = (response as SendMessageAcceptedResponse).suppressions;
-    return {
-      ...accepted,
-      suppressions: Array.isArray(suppressions)
-        ? suppressions.filter((email) => typeof email === 'string')
-        : [],
-    };
+    return readAccepted(response, 'messageId');
   }
 
   return {
@@ -237,7 +237,7 @@ export function createHeloApi({ getConfig, userAgent, logging, metrics }: HeloAp
           }),
         SEND,
       );
-      return { ...readAccepted(response, 'broadcastId'), suppressions: [] };
+      return readAccepted(response, 'broadcastId');
     },
   };
 

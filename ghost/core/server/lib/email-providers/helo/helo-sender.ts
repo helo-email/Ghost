@@ -4,14 +4,16 @@ import { parseMailbox } from '@tryghost/parse-email-address/mailbox';
 import { EmailProviderError } from '../errors';
 import {
   LIST_UNSUBSCRIBE_REPLACEMENT_ID,
-  type BatchRecipient,
   type EmailSender,
+  type MessageRecipient,
+  type MessageResult,
   type RecipientVerificationErrorFactory,
 } from '../sending';
 import {
   HELO_HELP_URL,
   HELO_STREAM_TAGS,
   heloNotConfiguredError,
+  heloProviderError,
   heloTags,
   type HeloApi,
   type HeloConfig,
@@ -25,6 +27,16 @@ import { createTemplateData, toSimpleTemplate } from './helo-template';
  * Mailgun's 1,000.
  */
 const DEFAULT_MAXIMUM_RECIPIENTS = 10_000;
+
+/**
+ * Automation emails are one request per recipient, so a call takes far fewer than a newsletter
+ * batch, sent this many at a time
+ */
+const MAXIMUM_MESSAGES = 100;
+const MESSAGE_CONCURRENCY = 10;
+
+/** Helo's longest idempotency key */
+const MAXIMUM_IDEMPOTENCY_KEY_LENGTH = 36;
 
 /**
  * How long a channel's unsubscribe mode, once confirmed, is trusted. A newsletter's batches share
@@ -45,19 +57,26 @@ export type HeloSenderOptions = {
   recipientVerificationError: RecipientVerificationErrorFactory;
 };
 
-/** Sends newsletter batches. Automation and gift sends are still to come */
-export type HeloSender = Omit<EmailSender, 'getMaximumMessages' | 'sendMessages' | 'sendSingle'>;
-
 /**
- * Sends Ghost's newsletters through Helo, one broadcast per batch, with Ghost's replacement tokens
- * as placeholders in Helo's `simple` template mode. Only sends to a channel whose unsubscribe mode
- * passes Ghost's own List-Unsubscribe URL to recipients.
+ * Sends Ghost's email through Helo. A newsletter batch is one broadcast, and an automation email
+ * one broadcast message per recipient, both with Ghost's replacement tokens as placeholders in
+ * Helo's `simple` template mode. Marketing mail is only sent through a channel whose unsubscribe
+ * mode passes Ghost's own List-Unsubscribe URL to recipients. A gift is one transactional send,
+ * with no template and no tracking.
  */
 export function createHeloSender({
   api,
   config,
   recipientVerificationError,
-}: HeloSenderOptions): HeloSender {
+}: HeloSenderOptions): EmailSender {
+  const requireConfig = (): HeloConfig => {
+    const heloConfig = api.getConfig();
+    if (!heloConfig) {
+      throw heloNotConfiguredError();
+    }
+    return heloConfig;
+  };
+
   const getMaximumRecipients = () => {
     const batchSize = config.get('bulkEmail:batchSize');
     return typeof batchSize === 'number' && batchSize > 0 ? batchSize : DEFAULT_MAXIMUM_RECIPIENTS;
@@ -96,14 +115,12 @@ export function createHeloSender({
 
     isConfigured: () => api.isConfigured(),
     getMaximumRecipients,
+    getMaximumMessages: () => MAXIMUM_MESSAGES,
     // Helo paces a broadcast itself
     getTargetDeliveryWindow: () => 0,
 
     async sendBatch(email, sendOptions) {
-      const heloConfig = api.getConfig();
-      if (!heloConfig) {
-        throw heloNotConfiguredError();
-      }
+      const heloConfig = requireConfig();
       if (sendOptions.deliveryTime) {
         throw new errors.IncorrectUsageError({
           message: 'Helo paces a broadcast itself, so it takes no delivery time',
@@ -163,11 +180,81 @@ export function createHeloSender({
           ]),
           tracking: { opens: sendOptions.openTrackingEnabled, links: false },
         },
-        // A test email has no batch, and is never retried
-        { idempotencyKey: sendOptions.batchId ?? crypto.randomUUID() },
+        // A test email has no batch, and is never retried, so it gets the SDK's random key
+        { idempotencyKey: sendOptions.batchId },
       );
 
       return { messageId: null, providerBatchId: accepted.id };
+    },
+
+    async sendMessages(batch) {
+      const heloConfig = requireConfig();
+      if (batch.recipients.length > MAXIMUM_MESSAGES) {
+        throw new errors.IncorrectUsageError({
+          message: `Helo takes at most ${MAXIMUM_MESSAGES} messages at a time`,
+        });
+      }
+      assertDistinct(batch.recipients);
+      const listUnsubscribeUrls = batch.recipients.map(requireListUnsubscribe);
+      const from = toMailAddress(batch.from);
+      const replyTo = batch.replyTo ? [toMailAddress(batch.replyTo)] : undefined;
+
+      // The last point a failure may throw: no recipient has been reached yet
+      await checkChannel(heloConfig);
+
+      const template = toSimpleTemplate(batch, batch.replacementDefinitions);
+      const templateData = createTemplateData(batch.replacementDefinitions);
+      const tags = heloTags([HELO_STREAM_TAGS.automations, heloConfig.tag]);
+
+      const send = async (recipient: MessageRecipient, index: number): Promise<MessageResult> => {
+        try {
+          const accepted = await api.sendMessage(
+            'broadcast',
+            {
+              from,
+              to: [{ email: recipient.email }],
+              replyTo,
+              template: { ...template, data: templateData(recipient.replacements) },
+              headers: {
+                ...AUTO_REPLY_HEADERS,
+                'List-Unsubscribe': `<${listUnsubscribeUrls[index]}>`,
+              },
+              tags,
+              tracking: { opens: batch.trackOpens, links: false },
+            },
+            // The key is the same on every retry, so a retry gets the message id it had before
+            { idempotencyKey: idempotencyKey(recipient.key) },
+          );
+          return { status: 'accepted', messageId: accepted.id };
+        } catch (err) {
+          // Each recipient reports its own failure, so a retry leaves out those already reached
+          return { status: 'failed', error: heloProviderError(err) };
+        }
+      };
+
+      const results = await mapWithConcurrency(batch.recipients, MESSAGE_CONCURRENCY, send);
+      return new Map(batch.recipients.map(({ key }, index) => [key, results[index]]));
+    },
+
+    async sendSingle(email) {
+      const heloConfig = requireConfig();
+      // No template, so Helo sends the content exactly as written
+      const accepted = await api.sendMessage(
+        'transactional',
+        {
+          from: toMailAddress(email.from),
+          to: [{ email: email.to }],
+          replyTo: email.replyTo ? [toMailAddress(email.replyTo)] : undefined,
+          subject: email.subject,
+          html: email.html,
+          text: email.plaintext,
+          headers: AUTO_REPLY_HEADERS,
+          tags: heloTags([HELO_STREAM_TAGS.gifts, heloConfig.tag]),
+          tracking: { opens: false, links: false },
+        },
+        {},
+      );
+      return { messageId: accepted.id };
     },
   };
 }
@@ -228,14 +315,60 @@ function assertGhostUnsubscribes(unsubscribeMode: string | null) {
 }
 
 /** Helo refuses a marketing message without exactly one https List-Unsubscribe URL */
-function requireListUnsubscribe({ replacements }: BatchRecipient): string {
+function requireListUnsubscribe({
+  replacements,
+}: {
+  replacements: ReadonlyArray<{ id: string; value: string }>;
+}): string {
   const url = replacements.find(({ id }) => id === LIST_UNSUBSCRIBE_REPLACEMENT_ID)?.value;
   if (!url) {
     throw new errors.IncorrectUsageError({
-      message: 'Helo needs a List-Unsubscribe URL for every newsletter recipient',
+      message: 'Helo needs a List-Unsubscribe URL for every marketing recipient',
     });
   }
   return url;
+}
+
+/** Results are keyed by recipient key, and Helo would send to a repeated address twice */
+function assertDistinct(recipients: ReadonlyArray<MessageRecipient>) {
+  const keys = new Set<string>();
+  const addresses = new Set<string>();
+  for (const { key, email } of recipients) {
+    const address = email.toLowerCase();
+    if (keys.has(key) || addresses.has(address)) {
+      throw new errors.IncorrectUsageError({
+        message: 'A message batch cannot include a key or an address twice',
+      });
+    }
+    keys.add(key);
+    addresses.add(address);
+  }
+}
+
+/** The caller's key when Helo takes it, otherwise a hash of it, which is as stable */
+function idempotencyKey(key: string): string {
+  return key.length <= MAXIMUM_IDEMPOTENCY_KEY_LENGTH
+    ? key
+    : crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
+}
+
+/** Runs `fn` over the items, at most `concurrency` at a time, and keeps the results in order */
+async function mapWithConcurrency<T, R>(
+  items: ReadonlyArray<T>,
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  return results;
 }
 
 function toMailAddress(text: string): MailAddress {

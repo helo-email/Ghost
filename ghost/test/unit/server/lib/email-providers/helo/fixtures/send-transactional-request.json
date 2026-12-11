@@ -1,0 +1,28 @@
+{
+  "from": {
+    "email": "gifts@site.example.com",
+    "name": "Site"
+  },
+  "to": [
+    {
+      "email": "friend@example.com"
+    }
+  ],
+  "replyTo": [
+    {
+      "email": "support@site.example.com"
+    }
+  ],
+  "subject": "A gift for you",
+  "html": "<p>Redeem at https://site.example.com/gift/abc?x=1&amp;y=2. Not a token: %%{name}%% {{ name }}</p>",
+  "text": "Redeem at https://site.example.com/gift/abc?x=1&y=2. Not a token: %%{name}%% {{ name }}",
+  "headers": {
+    "Auto-Submitted": "auto-generated",
+    "X-Auto-Response-Suppress": "OOF, AutoReply"
+  },
+  "tags": ["gift-delivery", "site-1234"],
+  "tracking": {
+    "opens": false,
+    "links": false
+  }
+}

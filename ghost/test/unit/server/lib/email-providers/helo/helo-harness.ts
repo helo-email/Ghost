@@ -6,10 +6,7 @@ import {
   createHeloApi,
   type HeloConfig,
 } from '../../../../../../core/server/lib/email-providers/helo/helo-api';
-import {
-  createHeloSender,
-  type HeloSender,
-} from '../../../../../../core/server/lib/email-providers/helo/helo-sender';
+import { createHeloSender } from '../../../../../../core/server/lib/email-providers/helo/helo-sender';
 import type {
   EmailProvider,
   EmailStream,
@@ -33,9 +30,18 @@ type BroadcastMessage = {
   data?: Record<string, unknown>;
   headers?: Record<string, string>;
 };
+type SingleMessage = {
+  to: MailAddress[];
+  subject?: string;
+  html?: string;
+  text?: string;
+  template?: Template & { data?: Record<string, unknown> };
+  headers?: Record<string, string>;
+};
 type Reply = nock.ReplyFnResult;
 
 export type SendRequest = {
+  readonly path: string;
   readonly body: Record<string, unknown>;
   readonly headers: Record<string, string | undefined>;
 };
@@ -53,7 +59,10 @@ export type HeloHarnessOptions = {
 };
 
 export type HeloHarness = ProviderHarness & {
-  readonly sender: HeloSender;
+  /** Makes Helo treat the address as suppressed */
+  suppress(email: string): void;
+  /** Every error the Helo API client logged */
+  loggedErrors(): ReadonlyArray<unknown>;
   /** The channel's unsubscribe mode, `delegated` unless set */
   setUnsubscribeMode(mode: string | null): void;
   /** Makes reading the channel fail with this status */
@@ -84,10 +93,11 @@ export function createHeloHarness({
     baseUrl: HELO_API,
     tag: tag ?? null,
   };
+  const loggedErrors: unknown[] = [];
   const api = createHeloApi({
     getConfig: () => (configured ? heloConfig : null),
     userAgent: 'Ghost/test',
-    logging: { error: () => {} },
+    logging: { error: (err: unknown) => loggedErrors.push(err) },
     metrics: { metric: async () => null },
   });
   const sender = createHeloSender({
@@ -103,6 +113,7 @@ export function createHeloHarness({
   let channelFailure: number | null = null;
   let channelReads = 0;
   let sendFailure: { failure: EmailProviderFailure; after: number } | null = null;
+  const suppressed = new Set<string>();
 
   // A request no interceptor below matches fails instead of reaching Helo
   nock.disableNetConnect();
@@ -129,44 +140,130 @@ export function createHeloHarness({
     return [200, { id: HELO_CHANNEL_ID, ...(unsubscribeMode ? { unsubscribeMode } : {}) }];
   });
 
-  scope.post('/send/broadcast').reply(function (_uri, requestBody, callback) {
-    const body = requestBody as Record<string, unknown>;
-    const headers = Object.fromEntries(
-      Object.entries(this.req.headers).map(([name, value]) => [
-        name,
-        Array.isArray(value) ? value[0] : value,
-      ]),
-    );
-
-    const failure = takeSendFailure();
-    if (failure === 'outcome-unknown') {
-      // The error drops the connection, and nock ignores the result beside it
-      callback(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), [500]);
-      return;
-    }
-    if (failure) {
-      callback(null, problem(failure === 'transient' ? 503 : 422));
-      return;
-    }
-
-    const key = headers['x-helo-idempotency-key'];
-    const serialized = JSON.stringify(body);
-    const earlier = key ? replayed.get(key) : undefined;
-    if (earlier) {
-      callback(
-        null,
-        earlier.body === serialized ? earlier.reply : problem(409, 'idempotency_conflict'),
+  /** A send endpoint: fails on demand, and replays an idempotency key's first answer */
+  const sendEndpoint = (path: string, accept: (body: Record<string, unknown>) => Reply) => {
+    scope.post(path).reply(function (_uri, requestBody, callback) {
+      const body = requestBody as Record<string, unknown>;
+      const headers = Object.fromEntries(
+        Object.entries(this.req.headers).map(([name, value]) => [
+          name,
+          Array.isArray(value) ? value[0] : value,
+        ]),
       );
-      return;
-    }
 
-    requests.push({ body, headers });
-    const reply = acceptBroadcast(body);
-    if (key && reply[0] === 200) {
-      replayed.set(key, { body: serialized, reply });
+      const failure = takeSendFailure();
+      if (failure === 'outcome-unknown') {
+        // The error drops the connection, and nock ignores the result beside it
+        callback(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), [500]);
+        return;
+      }
+      if (failure) {
+        callback(null, problem(failure === 'transient' ? 503 : 422));
+        return;
+      }
+
+      const key = headers['x-helo-idempotency-key'];
+      const replayKey = key ? `${path} ${key}` : null;
+      const serialized = JSON.stringify(body);
+      const earlier = replayKey ? replayed.get(replayKey) : undefined;
+      if (earlier) {
+        callback(
+          null,
+          earlier.body === serialized ? earlier.reply : problem(409, 'idempotency_conflict'),
+        );
+        return;
+      }
+
+      requests.push({ path, body, headers });
+      const reply = accept(body);
+      if (replayKey && reply[0] === 200) {
+        replayed.set(replayKey, { body: serialized, reply });
+      }
+      callback(null, reply);
+    });
+  };
+
+  sendEndpoint('/send/broadcast', (body) => {
+    const template = body.template as Template;
+    if (template.mode !== 'simple') {
+      return problem(400, 'invalid_json');
     }
-    callback(null, reply);
+    const messages = body.messages as BroadcastMessage[];
+    for (const message of messages) {
+      const error = checkMarketingMessage(message.to, message.headers ?? {});
+      if (error) {
+        return error;
+      }
+    }
+    // A broadcast drops suppressed recipients and sends to the rest
+    for (const message of messages.filter(({ to }) => !suppressed.has(to[0].email))) {
+      const { subject = '', html = '', text = '' } = template;
+      deliveries.push(
+        deliver(body, message.to[0], message.headers ?? {}, {
+          subject: renderSimple(subject, message.data ?? {}),
+          html: renderSimple(html, message.data ?? {}),
+          text: renderSimple(text, message.data ?? {}),
+        }),
+      );
+    }
+    return [200, { status: 'accepted', broadcastId: crypto.randomUUID() }];
   });
+
+  sendEndpoint('/send/broadcast/message', (body) => {
+    const message = body as SingleMessage;
+    const template = message.template ?? {};
+    if (template.mode !== 'simple') {
+      return problem(400, 'invalid_json');
+    }
+    const error =
+      checkMarketingMessage(message.to, message.headers ?? {}) ?? checkSuppressed(message.to);
+    if (error) {
+      return error;
+    }
+    const data = template.data ?? {};
+    const delivery = deliver(body, message.to[0], message.headers ?? {}, {
+      subject: renderSimple(template.subject ?? '', data),
+      html: renderSimple(template.html ?? '', data),
+      text: renderSimple(template.text ?? '', data),
+    });
+    deliveries.push(delivery);
+    return [200, { status: 'accepted', messageId: delivery.messageId }];
+  });
+
+  sendEndpoint('/send/transactional', (body) => {
+    const message = body as SingleMessage;
+    const error = checkSuppressed(message.to);
+    if (error) {
+      return error;
+    }
+    // Without a template, Helo sends the content as written
+    const delivery = deliver(body, message.to[0], message.headers ?? {}, {
+      subject: message.subject ?? '',
+      html: message.html ?? '',
+      text: message.text ?? '',
+    });
+    deliveries.push(delivery);
+    return [200, { status: 'accepted', messageId: delivery.messageId }];
+  });
+
+  /** What Helo requires of each marketing message */
+  function checkMarketingMessage(to: MailAddress[], headers: Record<string, string>): Reply | null {
+    const listUnsubscribe = headers['List-Unsubscribe'] ?? '';
+    if (
+      to.length !== 1 ||
+      (unsubscribeMode === 'delegated' && !/^<https:\/\/[^>\s]+>$/.test(listUnsubscribe))
+    ) {
+      return problem(422, 'validation_failed');
+    }
+    return null;
+  }
+
+  /** Helo refuses a message whose recipients are all suppressed */
+  function checkSuppressed(to: MailAddress[]): Reply | null {
+    return to.every(({ email }) => suppressed.has(email))
+      ? problem(422, 'recipients_suppressed')
+      : null;
+  }
 
   function takeSendFailure(): EmailProviderFailure | null {
     if (!sendFailure) {
@@ -181,32 +278,13 @@ export function createHeloHarness({
     return failure;
   }
 
-  function acceptBroadcast(body: Record<string, unknown>): Reply {
-    const template = body.template as Template;
-    if (template.mode !== 'simple') {
-      return problem(400, 'invalid_json');
-    }
-    const messages = body.messages as BroadcastMessage[];
-    for (const message of messages) {
-      const listUnsubscribe = message.headers?.['List-Unsubscribe'] ?? '';
-      if (
-        message.to.length !== 1 ||
-        (unsubscribeMode === 'delegated' && !/^<https:\/\/[^>\s]+>$/.test(listUnsubscribe))
-      ) {
-        return problem(422, 'validation_failed');
-      }
-    }
-    for (const message of messages) {
-      deliveries.push(deliver(body, template, message));
-    }
-    return [200, { status: 'accepted', broadcastId: crypto.randomUUID() }];
-  }
-
   return {
-    sender,
-    // Only newsletter batches are built so far, and the Helo tests skip the contract tests that
-    // need the rest of a provider
+    // The Helo tests skip the contract tests for events and suppressions, which aren't built yet
     provider: sender as unknown as EmailProvider,
+    suppress: (email) => {
+      suppressed.add(email);
+    },
+    loggedErrors: () => loggedErrors,
     deliveries: () => deliveries,
     sendRequests: () => requests,
     setUnsubscribeMode: (mode) => {
@@ -250,8 +328,9 @@ function renderSimple(text: string, data: Record<string, unknown>): string {
 
 function deliver(
   body: Record<string, unknown>,
-  template: Template,
-  message: BroadcastMessage,
+  to: MailAddress,
+  headers: Record<string, string>,
+  content: { subject: string; html: string; text: string },
 ): Delivery {
   const tags = (body.tags ?? []) as string[];
   const stream = (Object.keys(HELO_STREAM_TAGS) as EmailStream[]).find((name) =>
@@ -260,19 +339,16 @@ function deliver(
   if (!stream) {
     throw new Error(`A Helo request without a stream tag: ${JSON.stringify(tags)}`);
   }
-  const data = message.data ?? {};
   const replyTo = (body.replyTo ?? []) as MailAddress[];
   const metadata = (body.metadata ?? {}) as Record<string, unknown>;
   const tracking = (body.tracking ?? {}) as { opens?: boolean };
   return {
     stream,
-    to: message.to[0].email,
+    to: to.email,
     from: formatAddress(body.from as MailAddress),
     replyTo: replyTo[0] ? formatAddress(replyTo[0]) : null,
-    subject: renderSimple(template.subject ?? '', data),
-    html: renderSimple(template.html ?? '', data),
-    text: renderSimple(template.text ?? '', data),
-    listUnsubscribe: /^<([^>]+)>$/.exec(message.headers?.['List-Unsubscribe'] ?? '')?.[1] ?? null,
+    ...content,
+    listUnsubscribe: /^<([^>]+)>$/.exec(headers['List-Unsubscribe'] ?? '')?.[1] ?? null,
     trackOpens: tracking.opens === true,
     deliveryTime: null,
     emailId: typeof metadata.ghost_email_id === 'string' ? metadata.ghost_email_id : null,

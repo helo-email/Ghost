@@ -162,7 +162,7 @@ describe('Helo API', function () {
 
       const accepted = await api.sendBroadcast(BROADCAST, { idempotencyKey: 'batch-1' });
 
-      assert.deepEqual(accepted, { id: 'broadcast-1', delayed: false, suppressions: [] });
+      assert.deepEqual(accepted, { id: 'broadcast-1', delayed: false });
       assert.ok(scope.isDone());
       sinon.assert.calledOnceWithMatch(metrics.metric, 'email-provider-send', {
         statusCode: 200,
@@ -189,7 +189,7 @@ describe('Helo API', function () {
 
       const accepted = await api.sendBroadcast(BROADCAST, { idempotencyKey: 'batch-1' });
 
-      assert.deepEqual(accepted, { id: 'broadcast-1', delayed: true, suppressions: [] });
+      assert.deepEqual(accepted, { id: 'broadcast-1', delayed: true });
     });
 
     it("doesn't know the outcome of a 200 it can't read", async function () {
@@ -322,7 +322,7 @@ describe('Helo API', function () {
   });
 
   describe('sendMessage', function () {
-    it('sends a broadcast message and returns its id and suppressed recipients', async function () {
+    it('sends a broadcast message and returns its id', async function () {
       const { api } = setup();
       nock(BASE_URL, {
         reqheaders: { 'x-helo-channel-id': 'channel-1', 'x-helo-idempotency-key': 'message-1' },
@@ -331,16 +331,12 @@ describe('Helo API', function () {
         .reply(200, {
           status: 'accepted',
           messageId: 'message-id-1',
-          suppressions: ['member@example.com'],
+          suppressions: [],
         });
 
       const accepted = await api.sendMessage('broadcast', MESSAGE, { idempotencyKey: 'message-1' });
 
-      assert.deepEqual(accepted, {
-        id: 'message-id-1',
-        delayed: false,
-        suppressions: ['member@example.com'],
-      });
+      assert.deepEqual(accepted, { id: 'message-id-1', delayed: false });
     });
 
     it('sends transactional mail to its own endpoint', async function () {
@@ -353,11 +349,11 @@ describe('Helo API', function () {
         idempotencyKey: 'gift-1',
       });
 
-      assert.deepEqual(accepted, { id: 'message-id-1', delayed: true, suppressions: [] });
+      assert.deepEqual(accepted, { id: 'message-id-1', delayed: true });
     });
 
-    it("gives Helo's code when it refuses a message", async function () {
-      const { api } = setup();
+    it("gives Helo's code when it refuses a message, and leaves a suppressed recipient to the caller", async function () {
+      const { api, logging } = setup();
       nock(BASE_URL).post('/send/broadcast/message').reply(
         422,
         {
@@ -376,6 +372,18 @@ describe('Helo API', function () {
       assert.equal(error.failure, 'permanent');
       assert.equal(error.statusCode, 422);
       assert.equal(error.providerCode, 'recipients_suppressed');
+      sinon.assert.notCalled(logging.error);
+    });
+
+    it('logs any other refusal', async function () {
+      const { api, logging } = setup();
+      nock(BASE_URL)
+        .post('/send/transactional')
+        .reply(422, { status: 422, code: 'domain_unverified', detail: 'Unverified' });
+
+      await rejection(api.sendMessage('transactional', MESSAGE, {}));
+
+      sinon.assert.calledOnce(logging.error);
     });
   });
 
