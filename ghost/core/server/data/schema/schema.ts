@@ -2016,7 +2016,17 @@ const schema = {
   email_batches: {
     id: { type: 'string', maxlength: 24, nullable: false, primary: true },
     email_id: { type: 'string', maxlength: 24, nullable: false, references: 'emails.id' },
+    // The provider that sends the batch, chosen when the batch is created: one email's batches
+    // can go through different providers. Null for batches from before it was recorded, all sent
+    // by Mailgun
+    email_provider: {
+      type: 'string',
+      maxlength: 50,
+      nullable: true,
+      validations: { isIn: [['mailgun', 'helo']] },
+    },
     mailgun_message_id: { type: 'string', maxlength: 255, nullable: true },
+    helo_broadcast_id: { type: 'string', maxlength: 36, nullable: true },
     fallback_sending_domain: { type: 'boolean', nullable: false, defaultTo: false },
     status: {
       type: 'string',
@@ -2893,6 +2903,7 @@ const schema = {
     member_email: { type: 'string', maxlength: 191, nullable: false },
     member_name: { type: 'string', maxlength: 191, nullable: true },
     mailgun_message_id: { type: 'string', maxlength: 1000, nullable: true },
+    helo_message_id: { type: 'string', maxlength: 36, nullable: true, index: true },
     delivered_at: { type: 'dateTime', nullable: true },
     opened_at: { type: 'dateTime', nullable: true },
     clicked_at: { type: 'dateTime', nullable: true },
