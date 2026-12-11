@@ -105,8 +105,10 @@ describe('Public-config response builders', function () {
     });
 
     it('should return true for mailgunIsConfigured when mailgun is configured', function () {
-      configUtils.set('bulkEmail', {
-        mailgun: 'exists',
+      configUtils.set('bulkEmail:mailgun', {
+        apiKey: 'key',
+        domain: 'example.com',
+        baseUrl: 'https://api.mailgun.net/v3',
       });
 
       const configProperties = getConfigProperties();
@@ -115,8 +117,7 @@ describe('Public-config response builders', function () {
     });
 
     it('should return false for mailgunIsConfigured when mailgun is not configured', function () {
-      configUtils.set('bulkEmail', {});
-
+      // The shipped configs have no bulkEmail:mailgun section
       const configProperties = getConfigProperties();
 
       assert.equal(configProperties.mailgunIsConfigured, false);

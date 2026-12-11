@@ -108,6 +108,12 @@ const features: Feature[] = [
       'Collapse the Settings navigation to its groups and show one group of settings at a time.',
     flag: 'settingsGroupedNav',
   },
+  {
+    title: 'Helo email provider',
+    description:
+      'Send newsletters and member emails through Helo when bulkEmail.provider is set to "helo" in config.',
+    flag: 'heloEmailProvider',
+  },
 ];
 
 const AlphaFeatures: React.FC = () => {

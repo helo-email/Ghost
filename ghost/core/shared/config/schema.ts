@@ -1,6 +1,7 @@
 import type { OmitIndexSignature } from 'type-fest';
 import { z } from 'zod';
 import { auth } from './schema/auth';
+import { bulkEmail } from './schema/bulk-email';
 import { database } from './schema/database';
 import { explore } from './schema/explore';
 import { httpUrl } from './schema/primitives';
@@ -135,6 +136,7 @@ const configShape = z.looseObject({
 
   // Feature config, one file per area in ./schema. See SCHEMA.md.
   auth,
+  bulkEmail,
   explore,
   spam,
   updateCheck,
