@@ -2,7 +2,7 @@ import type { EmailEventSource } from './events';
 import type { EmailSender } from './sending';
 import type { SuppressionGateway, SuppressionReason } from './suppressions';
 
-export type EmailProviderName = 'mailgun';
+export type EmailProviderName = 'mailgun' | 'helo';
 
 /**
  * Which flow an email belongs to. Sends name their stream, and event queries ask for one, so a

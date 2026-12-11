@@ -177,6 +177,13 @@ const specialistDependencies = [
     owners: [service('stripe/stripe-api.js'), service('machine-payments/stripe/')],
   },
   {
+    // Helo API. One file configures it, with retries off and Ghost's timeout,
+    // and turns its errors into EmailProviderError; the rest of the Helo
+    // provider uses the types it re-exports.
+    dependency: npm('@helo-email/sdk'),
+    owners: [core('server/lib/email-providers/helo/helo-api.ts')],
+  },
+  {
     // oEmbed provider lookup and fetching, through a fetcher the caller passes.
     dependency: npm('@extractus/oembed-extractor'),
     owners: [service('oembed/extract-oembed.ts')],

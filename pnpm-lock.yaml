@@ -258,6 +258,9 @@ catalogs:
     '@floating-ui/react-dom':
       specifier: 2.1.9
       version: 2.1.9
+    '@helo-email/sdk':
+      specifier: 2.0.0
+      version: 2.0.0
     '@hookform/resolvers':
       specifier: 7.0.14
       version: 7.0.14
@@ -2338,6 +2341,9 @@ importers:
       '@faker-js/faker':
         specifier: 'catalog:'
         version: 10.6.0
+      '@helo-email/sdk':
+        specifier: 'catalog:'
+        version: 2.0.0
       '@sentry/node':
         specifier: 7.120.4
         version: 7.120.4
@@ -5819,6 +5825,9 @@ packages:
     peerDependencies:
       react: ^16 || ^17 || ^18
       react-dom: ^16 || ^17 || ^18
+
+  '@helo-email/sdk@2.0.0':
+    resolution: {integrity: sha512-01x657t92KU/fjUXXTnagxplb8nPFLBISIjM7jGW9sSpkA61lZqAUcXCnUhaxlochb/2yCZJTj3PJCZbvFCDyw==}
 
   '@hookform/resolvers@7.0.14':
     resolution: {integrity: sha512-kr8ssFSpUy8l5oneA4N+wG6er9EvxXohS57WBTvppsBdyKDG3vgaJTVz7xZc2+VLqAt1oAvPFsovCGwIC1y6sw==}
@@ -17368,6 +17377,8 @@ snapshots:
       client-only: 0.0.1
       react: 17.0.2
       react-dom: 17.0.2(react@17.0.2)
+
+  '@helo-email/sdk@2.0.0': {}
 
   '@hookform/resolvers@7.0.14(@standard-schema/spec@1.1.0)(ajv-formats@3.0.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.93.0(@types/react@18.3.32)(react@18.3.1))(yup@1.7.1)(zod@4.6.7(patch_hash=011cbd2c390354e6d9b4a7c1d83ee357aec0ab419beb9a74d91587ce9b33c6a6))':
     dependencies:
