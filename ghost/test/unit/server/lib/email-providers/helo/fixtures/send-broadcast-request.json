@@ -1,0 +1,85 @@
+{
+  "from": {
+    "email": "news@site.example.com",
+    "name": "Site"
+  },
+  "replyTo": [
+    {
+      "email": "editor@site.example.com"
+    }
+  ],
+  "template": {
+    "subject": "Weekly {{ news }}",
+    "html": "<p>Hi {{ g_name_html }}</p><p>Literal {{ title }} and {% if paid %} stay as written.</p><a href=\"{{ g_list_unsubscribe }}\">Unsubscribe</a><img src=\"https://site.example.com/r/{{ g_uuid }}\">",
+    "text": "Hi {{ g_name }}\n\nLiteral {{ title }} stays.\n\nUnsubscribe: {{ g_list_unsubscribe }}",
+    "mode": "simple",
+    "inlineStyles": false
+  },
+  "messages": [
+    {
+      "to": [
+        {
+          "email": "member-1@example.com"
+        }
+      ],
+      "data": {
+        "g_name": "Ada",
+        "g_name_html": "Ada",
+        "g_uuid": "7a1b8f0e-0000-4000-8000-000000000001",
+        "g_list_unsubscribe": "https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000001&key=k-7a1b8f0e-0000-4000-8000-000000000001&newsletter=n1"
+      },
+      "headers": {
+        "List-Unsubscribe": "<https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000001&key=k-7a1b8f0e-0000-4000-8000-000000000001&newsletter=n1>"
+      }
+    },
+    {
+      "to": [
+        {
+          "email": "member-4@example.com"
+        }
+      ],
+      "data": {
+        "g_name": "<b>\"Tom\" & 'Jerry'</b>",
+        "g_name_html": "&lt;b&gt;&quot;Tom&quot; &amp; &#x27;Jerry&#x27;&lt;/b&gt;",
+        "g_uuid": "7a1b8f0e-0000-4000-8000-000000000004",
+        "g_list_unsubscribe": "https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000004&key=k-7a1b8f0e-0000-4000-8000-000000000004&newsletter=n1"
+      },
+      "headers": {
+        "List-Unsubscribe": "<https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000004&key=k-7a1b8f0e-0000-4000-8000-000000000004&newsletter=n1>"
+      }
+    },
+    {
+      "to": [
+        {
+          "email": "member-5@example.com"
+        }
+      ],
+      "data": {
+        "g_name": "Pat $& $1 %%{uuid}%% {{ g_uuid }}",
+        "g_name_html": "Pat $&amp; $1 %%{uuid}%% {{ g_uuid }}",
+        "g_uuid": "7a1b8f0e-0000-4000-8000-000000000005",
+        "g_list_unsubscribe": "https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000005&key=k-7a1b8f0e-0000-4000-8000-000000000005&newsletter=n1"
+      },
+      "headers": {
+        "List-Unsubscribe": "<https://site.example.com/unsubscribe/?uuid=7a1b8f0e-0000-4000-8000-000000000005&key=k-7a1b8f0e-0000-4000-8000-000000000005&newsletter=n1>"
+      }
+    }
+  ],
+  "headers": {
+    "Auto-Submitted": "auto-generated",
+    "X-Auto-Response-Suppress": "OOF, AutoReply"
+  },
+  "metadata": {
+    "ghost_email_id": "email-1",
+    "ghost_batch_id": "batch-1"
+  },
+  "tags": [
+    "bulk-email",
+    "ghost-email-email-1",
+    "site-1234"
+  ],
+  "tracking": {
+    "opens": true,
+    "links": false
+  }
+}

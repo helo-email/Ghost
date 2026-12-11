@@ -7,6 +7,7 @@ import type {
 import type { Logger } from '#foundation/logging';
 import type { Metrics } from '#foundation/metrics';
 import { EmailProviderError, type EmailProviderFailure } from '../errors';
+import type { EmailStream } from '../provider';
 
 /** The SDK's types the other Helo files use, so this file stays the only one importing the SDK */
 export type { MailAddress, SendBroadcastRequest, SendMessageRequest } from '@helo-email/sdk';
@@ -76,6 +77,17 @@ export type HeloApi = {
 };
 
 export const HELO_BASE_URL = 'https://api.helohq.com';
+
+/** The tag each stream's messages carry, which event queries filter on. The same as Mailgun's */
+export const HELO_STREAM_TAGS: Readonly<Record<EmailStream, string>> = {
+  newsletters: 'bulk-email',
+  automations: 'automation-email',
+  gifts: 'gift-delivery',
+};
+
+/** Helo takes at most 5 tags, of letters, digits, `_` and `-` */
+const MAXIMUM_TAGS = 5;
+const MAXIMUM_TAG_LENGTH = 100;
 export const HELO_HELP_URL = 'https://docs.ghost.org/newsletters/#bulk-email-configuration';
 
 const MB = 1024 * 1024;
@@ -98,6 +110,19 @@ const SDK_RETRIES = 2;
  */
 const SEND = { retry: false };
 
+/**
+ * Tags as Helo takes them: other characters become `-`, and duplicates and any past the fifth are
+ * dropped. Helo writes tags into message headers in plain text, so they must never hold anything
+ * private, such as a member id; that goes in metadata.
+ */
+export function heloTags(candidates: ReadonlyArray<string | null>): string[] {
+  const cleaned = candidates
+    .filter((tag): tag is string => typeof tag === 'string')
+    .map((tag) => tag.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, MAXIMUM_TAG_LENGTH))
+    .filter((tag) => tag.length > 0);
+  return [...new Set(cleaned)].slice(0, MAXIMUM_TAGS);
+}
+
 /** Reads `bulkEmail.helo` from config. Null without an API key */
 export function readHeloConfig(config: { get(key: string): unknown }): HeloConfig | null {
   const apiKey = config.get('bulkEmail:helo:apiKey');
@@ -110,6 +135,17 @@ export function readHeloConfig(config: { get(key: string): unknown }): HeloConfi
     baseUrl: nonEmptyString(config.get('bulkEmail:helo:baseUrl')) ?? HELO_BASE_URL,
     tag: nonEmptyString(config.get('bulkEmail:helo:tag')),
   };
+}
+
+export function heloNotConfiguredError(): EmailProviderError {
+  return new EmailProviderError({
+    provider: 'helo',
+    failure: 'permanent',
+    message: 'Helo is not configured',
+    statusCode: null,
+    providerCode: null,
+    help: HELO_HELP_URL,
+  });
 }
 
 /** 60 seconds, plus 10 for each whole MB of body */
@@ -127,14 +163,7 @@ export function createHeloApi({ getConfig, userAgent, logging, metrics }: HeloAp
   ): Promise<T> {
     const config = getConfig();
     if (!config) {
-      throw new EmailProviderError({
-        provider: 'helo',
-        failure: 'permanent',
-        message: 'Helo is not configured',
-        statusCode: null,
-        providerCode: null,
-        help: HELO_HELP_URL,
-      });
+      throw heloNotConfiguredError();
     }
     // The SDK's timeout is off, because heloFetch sets one from the body size
     const helo = new Helo(config.apiKey, {
