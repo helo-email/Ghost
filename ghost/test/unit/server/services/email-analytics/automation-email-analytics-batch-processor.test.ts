@@ -4,22 +4,22 @@ import sinon from 'sinon';
 
 import { AutomationEmailAnalyticsBatchProcessor } from '../../../../../core/server/services/email-analytics/automation-email-analytics-batch-processor';
 import { EventProcessingResult } from '../../../../../core/server/services/email-analytics/event-processing-result';
-import type { AutomatedEmailRecipientWithMailgunId } from '../../../../../core/server/services/automations/automations-repository';
+import type { AutomatedEmailRecipientByMessageId } from '../../../../../core/server/services/automations/automations-repository-2';
 
 function buildRecipient(
-  overrides: Partial<AutomatedEmailRecipientWithMailgunId> = {},
-): AutomatedEmailRecipientWithMailgunId {
+  overrides: Partial<AutomatedEmailRecipientByMessageId> = {},
+): AutomatedEmailRecipientByMessageId {
   return {
     id: 'recipient-1',
-    mailgun_message_id: 'message-1',
-    automation_action_revision_id: 'revision-1',
+    messageId: 'message-1',
+    automationActionRevisionId: 'revision-1',
     ...overrides,
   };
 }
 
-function buildAutomationsApi(recipients: AutomatedEmailRecipientWithMailgunId[] = []) {
+function buildAutomationsApi(recipients: AutomatedEmailRecipientByMessageId[] = []) {
   return {
-    getAutomatedEmailRecipientsByMailgunIds: sinon.stub().resolves(recipients),
+    getAutomatedEmailRecipientsByMessageIds: sinon.stub().resolves(recipients),
     trackEmailDeliveredAndOpened: sinon.stub().resolves(),
   };
 }
@@ -32,7 +32,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
   describe('processBatch', function () {
     it('handles delivered', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'helo',
+      });
       const result = new EventProcessingResult();
       const fetchData: { lastEventTimestamp?: Date } = {};
 
@@ -51,9 +54,11 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
       assert.deepEqual(result, new EventProcessingResult({ delivered: 1 }));
       assert.deepEqual(fetchData, { lastEventTimestamp: new Date(1) });
 
-      sinon.assert.calledOnceWithExactly(automationsApi.getAutomatedEmailRecipientsByMailgunIds, [
-        'message-1',
-      ]);
+      sinon.assert.calledOnceWithExactly(
+        automationsApi.getAutomatedEmailRecipientsByMessageIds,
+        'helo',
+        ['message-1'],
+      );
       sinon.assert.calledOnceWithExactly(
         automationsApi.trackEmailDeliveredAndOpened,
         new Map([
@@ -64,7 +69,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('handles opened', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const result = new EventProcessingResult();
       const fetchData: { lastEventTimestamp?: Date } = {};
 
@@ -93,14 +101,17 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('handles a mix of events for several recipients', async function () {
       const automationsApi = buildAutomationsApi([
-        buildRecipient({ id: 'recipient-1', mailgun_message_id: 'message-1' }),
+        buildRecipient({ id: 'recipient-1', messageId: 'message-1' }),
         buildRecipient({
           id: 'recipient-2',
-          mailgun_message_id: 'message-2',
-          automation_action_revision_id: 'revision-2',
+          messageId: 'message-2',
+          automationActionRevisionId: 'revision-2',
         }),
       ]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const result = new EventProcessingResult();
       const fetchData: { lastEventTimestamp?: Date } = {};
 
@@ -149,21 +160,24 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
       const automationsApi = buildAutomationsApi([
         buildRecipient({
           id: 'recipient-1',
-          mailgun_message_id: 'message-1',
-          automation_action_revision_id: 'revision-1',
+          messageId: 'message-1',
+          automationActionRevisionId: 'revision-1',
         }),
         buildRecipient({
           id: 'recipient-2',
-          mailgun_message_id: 'message-2',
-          automation_action_revision_id: 'revision-1',
+          messageId: 'message-2',
+          automationActionRevisionId: 'revision-1',
         }),
         buildRecipient({
           id: 'recipient-3',
-          mailgun_message_id: 'message-3',
-          automation_action_revision_id: 'revision-2',
+          messageId: 'message-3',
+          automationActionRevisionId: 'revision-2',
         }),
       ]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
 
       await processor.processBatch(
         [
@@ -200,7 +214,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('keeps the earliest timestamp when a recipient has several events of the same type', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
 
       await processor.processBatch(
         [
@@ -248,7 +265,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('deduplicates provider ids before looking recipients up', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
 
       await processor.processBatch(
         [
@@ -267,14 +287,19 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
         {},
       );
 
-      sinon.assert.calledOnceWithExactly(automationsApi.getAutomatedEmailRecipientsByMailgunIds, [
-        'message-1',
-      ]);
+      sinon.assert.calledOnceWithExactly(
+        automationsApi.getAutomatedEmailRecipientsByMessageIds,
+        'mailgun',
+        ['message-1'],
+      );
     });
 
     it('counts events with no matching recipient as unprocessable', async function () {
       const automationsApi = buildAutomationsApi([]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const result = new EventProcessingResult();
 
       await processor.processBatch(
@@ -300,7 +325,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it(`doesn't handle other event types`, async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const result = new EventProcessingResult();
       const fetchData: { lastEventTimestamp?: Date } = {};
 
@@ -323,7 +351,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('merges into an existing result rather than replacing it', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const result = new EventProcessingResult({ delivered: 2, opened: 1 });
 
       await processor.processBatch(
@@ -343,7 +374,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('advances lastEventTimestamp to the latest event', async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const fetchData = { lastEventTimestamp: new Date(2) };
 
       await processor.processBatch(
@@ -368,7 +402,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it(`doesn't move lastEventTimestamp backwards`, async function () {
       const automationsApi = buildAutomationsApi([buildRecipient()]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const fetchData = { lastEventTimestamp: new Date(10) };
 
       await processor.processBatch(
@@ -388,7 +425,10 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
     it('handles an empty batch', async function () {
       const automationsApi = buildAutomationsApi([]);
-      const processor = new AutomationEmailAnalyticsBatchProcessor({ automationsApi });
+      const processor = new AutomationEmailAnalyticsBatchProcessor({
+        automationsApi,
+        provider: 'mailgun',
+      });
       const result = new EventProcessingResult();
       const fetchData: { lastEventTimestamp?: Date } = {};
 
@@ -396,7 +436,7 @@ describe('AutomationEmailAnalyticsBatchProcessor', function () {
 
       assert.deepEqual(result, new EventProcessingResult());
       assert.deepEqual(fetchData, {});
-      sinon.assert.notCalled(automationsApi.getAutomatedEmailRecipientsByMailgunIds);
+      sinon.assert.notCalled(automationsApi.getAutomatedEmailRecipientsByMessageIds);
       sinon.assert.calledOnce(automationsApi.trackEmailDeliveredAndOpened);
     });
   });

@@ -3,6 +3,7 @@ import { parseMailbox } from '@tryghost/parse-email-address/mailbox';
 import type { GhostLogger } from '@tryghost/logging';
 import { formatAddressForDelivery } from '../../lib/mail/format-address-for-delivery';
 import type { EmailProviderError } from '../../lib/email-providers/errors';
+import type { EmailProviderName } from '../../lib/email-providers/provider';
 import type { EmailSender } from '../../lib/email-providers/sending';
 import type { EmailAddressType, SenderPolicy } from '../../../../shared/mail';
 import type { MemberWelcomeEmailRenderer } from './member-welcome-email-renderer';
@@ -109,18 +110,20 @@ type Dependencies = {
     ) => string;
   };
   transactionalMailer: { send: (message: Record<string, unknown>) => Promise<unknown> };
-  emailProvider: Pick<EmailSender, 'isConfigured' | 'getMaximumMessages' | 'sendMessages'>;
+  emailProvider: Pick<EmailSender, 'name' | 'isConfigured' | 'getMaximumMessages' | 'sendMessages'>;
   renderer: MemberWelcomeEmailRenderer;
   verifyEmailTemplate: (options: { url: string; email: string }) => string;
   singleUseTokenProvider: unknown;
 };
 
 /**
- * What happened to one recipient of an automation email batch. `messageId` is null when no email
- * provider is configured: nothing was sent, but the step still counts as done.
+ * What happened to one recipient of an automation email batch, with the id of the message and the
+ * provider that sent it. `messageId` is null when no email provider is configured: nothing was
+ * sent, but the step still counts as done.
  */
 export type AutomationEmailSendResult =
-  | { sent: true; messageId: string | null }
+  | { sent: true; messageId: string; provider: EmailProviderName }
+  | { sent: true; messageId: null }
   | { sent: false; error: EmailProviderError };
 
 type WelcomeEmail = {
@@ -776,7 +779,10 @@ export class MemberWelcomeEmailService {
     return new Map(
       [...results].map(([stepId, result]): [string, AutomationEmailSendResult] =>
         result.status === 'accepted'
-          ? [stepId, { sent: true, messageId: result.messageId }]
+          ? [
+              stepId,
+              { sent: true, messageId: result.messageId, provider: this.#emailProvider.name },
+            ]
           : [stepId, { sent: false, error: result.error }],
       ),
     );

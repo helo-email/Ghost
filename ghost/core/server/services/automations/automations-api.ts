@@ -511,11 +511,8 @@ export const retryStep = automationsApi2.retryStep.bind(automationsApi2);
 
 export const recordEmailSent = automationsApi2.recordEmailSent.bind(automationsApi2);
 
-export async function getAutomatedEmailRecipientsByMailgunIds(
-  ...args: Parameters<AutomationsRepository['getAutomatedEmailRecipientsByMailgunIds']>
-) {
-  return await repository.getAutomatedEmailRecipientsByMailgunIds(...args);
-}
+export const getAutomatedEmailRecipientsByMessageIds =
+  automationsApi2.getAutomatedEmailRecipientsByMessageIds.bind(automationsApi2);
 
 export const trackEmailDeliveredAndOpened =
   automationsApi2.trackEmailDeliveredAndOpened.bind(automationsApi2);

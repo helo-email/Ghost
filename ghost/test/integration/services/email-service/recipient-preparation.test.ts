@@ -85,7 +85,7 @@ describe('Upfront recipient preparation through MySQL', () => {
         ) => parseCondition(segment ? `${filter}+(${segment})` : filter),
       },
       domainWarmingService: { isEnabled: () => true },
-      sendingService: { getMaximumRecipients: () => 2 },
+      sendingService: { getMaximumRecipients: () => 2, getProviderName: () => 'helo' },
       BEFORE_RETRY_CONFIG: { maxRetries: 2, sleep: 0 },
     });
     db.knex.on('query', queryListener);
@@ -145,6 +145,13 @@ describe('Upfront recipient preparation through MySQL', () => {
       concurrency: 2,
       batches_total: 3,
     });
+  });
+
+  it('records the provider that will send each batch', async () => {
+    await prepare();
+    const batches = await db.knex('email_batches').where({ email_id: email.id });
+    assert.equal(batches.length, 3);
+    assert.deepEqual(new Set(batches.map((batch) => batch.email_provider)), new Set(['helo']));
   });
 
   it('loads only selected IDs in one query, preserving order and omitting missing members', async () => {

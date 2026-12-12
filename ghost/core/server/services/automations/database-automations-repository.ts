@@ -502,16 +502,6 @@ export function createDatabaseAutomationsRepository({
     }> {
       return await knex.transaction((trx) => fetchAndLockSteps(trx, limit));
     },
-
-    async getAutomatedEmailRecipientsByMailgunIds(mailgunMessageIds) {
-      if (mailgunMessageIds.length === 0) {
-        return [];
-      }
-      return await knex('automated_email_recipients')
-        .select('id', 'mailgun_message_id', 'automation_action_revision_id')
-        .whereNotNull('automation_action_revision_id')
-        .whereIn('mailgun_message_id', mailgunMessageIds);
-    },
   };
 }
 

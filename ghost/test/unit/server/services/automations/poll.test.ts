@@ -50,7 +50,7 @@ const sendWithMessageIds: SendAutomationEmailBatch = async ({ recipients }) =>
   new Map(
     recipients.map(({ stepId }) => [
       stepId,
-      { sent: true, messageId: `${stepId}.hash@mg.example.com` },
+      { sent: true, messageId: `${stepId}.hash@mg.example.com`, provider: 'mailgun' },
     ]),
   );
 
@@ -974,7 +974,7 @@ describe('automations poll', function () {
     sinon.assert.calledOnceWithExactly(automationsApi.recordEmailSent, {
       automationActionRevisionId: 'revision-id',
       automationRunStepId: step.id,
-      mailgunMessageId: `${step.id}.hash@mg.example.com`,
+      providerMessage: { provider: 'mailgun', messageId: `${step.id}.hash@mg.example.com` },
       memberEmail: 'member@example.com',
       memberId: 'member-id',
       memberName: 'Test Member',
@@ -1384,7 +1384,7 @@ describe('automations poll', function () {
           .map(({ args: [recipient] }) => [
             recipient.automationRunStepId,
             recipient.memberEmail,
-            recipient.mailgunMessageId,
+            recipient.providerMessage?.messageId,
           ]),
         [
           ['s1', 's1@example.com', 's1.hash@mg.example.com'],

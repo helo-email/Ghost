@@ -2,13 +2,25 @@ import errors from '@tryghost/errors';
 import { type Knex } from 'knex';
 import { z } from 'zod';
 import { toDatabaseDate } from '#support/database';
-import type { AutomationsRepository2 } from './automations-repository-2';
+import { MESSAGE_ID_COLUMNS, type AutomationsRepository2 } from './automations-repository-2';
 
 type Connection = Knex | Knex.Transaction;
 
 const emailRecipientIdRowSchema = z.object({
   id: z.string(),
 });
+
+const emailRecipientByMessageIdRowSchema = z
+  .object({
+    id: z.string(),
+    message_id: z.string(),
+    automation_action_revision_id: z.string(),
+  })
+  .transform((row) => ({
+    id: row.id,
+    messageId: row.message_id,
+    automationActionRevisionId: row.automation_action_revision_id,
+  }));
 
 const emailRecipientClickRowSchema = z.object({
   id: z.string(),
@@ -482,6 +494,18 @@ export const createDatabaseAutomationsRepository2 = ({
         .whereNull('opened_at')
         .forUpdate();
       return new Set(rows.map((row) => emailRecipientIdRowSchema.parse(row).id));
+    },
+
+    async selectEmailRecipientsByMessageIds(connection, provider, messageIds) {
+      if (messageIds.length === 0) {
+        return [];
+      }
+      const column = MESSAGE_ID_COLUMNS[provider];
+      const rows: unknown[] = await connection('automated_email_recipients')
+        .select('id', `${column} as message_id`, 'automation_action_revision_id')
+        .whereNotNull('automation_action_revision_id')
+        .whereIn(column, messageIds);
+      return rows.map((row) => emailRecipientByMessageIdRowSchema.parse(row));
     },
 
     async setEmailRecipientClickedAt(connection, recipientId, clickedAt) {

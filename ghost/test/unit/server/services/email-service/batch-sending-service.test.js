@@ -463,6 +463,7 @@ describe('Batch Sending Service', function () {
         tracking: emailTracking({ tracer, segmentsIn: segmentSlugsIn }),
         sendingService: {
           getMaximumRecipients: () => 5,
+          getProviderName: () => 'mailgun',
           getTargetDeliveryWindow: () => 0,
         },
       });
@@ -650,7 +651,7 @@ describe('Batch Sending Service', function () {
         emailSegmenter: { getMemberFilterForSegment: () => f.eq('status', 'free') },
         onAudiencePrepared: async () => {},
         tracking: emailTracking({ tracer, segmentsIn: segmentSlugsIn }),
-        sendingService: { getMaximumRecipients: () => 5 },
+        sendingService: { getMaximumRecipients: () => 5, getProviderName: () => 'helo' },
       });
       const email = createModel({
         id: 'ffffffffffffffffffffffff',
@@ -662,6 +663,7 @@ describe('Batch Sending Service', function () {
       const prepared = await service.createBatches(args);
       assert.equal(prepared.length, 1);
       assert.equal(prepared[0].get('recipient_count'), 1);
+      assert.equal(prepared[0].get('email_provider'), 'helo');
       assert.equal(recipients[0].member_id, member.id);
       assert.equal(email.get('candidate_count'), 1);
       assert.equal(email.get('preparation_excluded_count'), 0);
@@ -1096,6 +1098,7 @@ describe('Batch Sending Service', function () {
         const sender = {
           send: sinon.stub().resolves({ id: 'provider' }),
           getMaximumRecipients: () => 5,
+          getProviderName: () => 'mailgun',
         };
         const service = new BatchSendingService({
           models: { EmailRecipient },
@@ -1138,6 +1141,7 @@ describe('Batch Sending Service', function () {
           .stub()
           .resolves({ id: 'provider', submittedCount: 2, submissionExcludedCount: 0 }),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
       const service = new BatchSendingService({
         models: { EmailRecipient },
@@ -1193,6 +1197,7 @@ describe('Batch Sending Service', function () {
       const batch = createModel({ status: 'pending', recipient_count: 2 });
       const sender = {
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
         buildMessage: sinon.stub().rejects(new Error('Render query unavailable')),
         sendMessage: sinon.stub(),
       };
@@ -1224,6 +1229,7 @@ describe('Batch Sending Service', function () {
         sinon.stub(EmailRecipient, 'findAll').resolves(recipients);
         const provider = {
           getMaximumRecipients: () => 5,
+          getProviderName: () => 'mailgun',
           sendBatch: sinon.stub().resolves({ messageId: 'accepted', providerBatchId: null }),
         };
         provider.sendBatch.onFirstCall().rejects(new Error('Response lost'));
@@ -1328,6 +1334,39 @@ describe('Batch Sending Service', function () {
       sinon.assert.calledWith(errorLog, sinon.match(/stuck in status=submitting/));
     });
 
+    it("saves the provider's own id for the batch", async function () {
+      const EmailBatch = createModelClass({
+        findOne: {
+          status: 'pending',
+          member_segment: null,
+          email_provider: 'helo',
+        },
+      });
+      const sendingService = {
+        send: sinon.stub().resolves({ id: null, providerBatchId: 'broadcast-1' }),
+        getMaximumRecipients: () => 5,
+        getProviderName: () => 'helo',
+      };
+      const findOne = sinon.spy(EmailBatch, 'findOne');
+      const service = new BatchSendingService({
+        models: { EmailBatch, EmailRecipient },
+        sendingService,
+      });
+
+      const result = await service.sendBatch({
+        email: createModel({}),
+        batch: createModel({}),
+        post: createModel({}),
+        newsletter: createModel({}),
+      });
+
+      assert.equal(result, true);
+      const batch = await findOne.firstCall.returnValue;
+      assert.equal(batch.get('status'), 'submitted');
+      assert.equal(batch.get('helo_broadcast_id'), 'broadcast-1');
+      assert.equal(batch.get('mailgun_message_id'), null);
+    });
+
     it('Does send', async function () {
       const EmailBatch = createModelClass({
         findOne: {
@@ -1338,6 +1377,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().resolves({ id: 'providerid@example.com' }),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
 
       const findOne = sinon.spy(EmailBatch, 'findOne');
@@ -1370,6 +1410,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().resolves({ id: 'providerid@example.com' }),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
       const service = new BatchSendingService({
         models: { EmailRecipient },
@@ -1414,6 +1455,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().resolves({ id: 'providerid@example.com' }),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
 
       const findOne = sinon.spy(EmailBatch, 'findOne');
@@ -1461,6 +1503,7 @@ describe('Batch Sending Service', function () {
           const sendingService = {
             send: sinon.stub().resolves({ id: 'providerid@example.com' }),
             getMaximumRecipients: () => 5,
+            getProviderName: () => 'mailgun',
           };
 
           const findOne = sinon.spy(EmailBatch, 'findOne');
@@ -1498,6 +1541,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().rejects(new Error('Test error')),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
 
       const findOne = sinon.spy(EmailBatch, 'findOne');
@@ -1539,6 +1583,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().rejects(new Error('Test error')),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
 
       const findOne = sinon.spy(EmailBatch, 'findOne');
@@ -1600,6 +1645,7 @@ describe('Batch Sending Service', function () {
           }),
         ),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
       const captureException = sinon.stub();
       const findOne = sinon.spy(EmailBatch, 'findOne');
@@ -1646,6 +1692,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().resolves({ id: 'providerid@example.com' }),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
 
       const WrongEmailRecipient = createModelClass({
@@ -1809,6 +1856,7 @@ describe('Batch Sending Service', function () {
       const sendingService = {
         send: sinon.stub().resolves({ id: 'providerid@example.com' }),
         getMaximumRecipients: () => 5,
+        getProviderName: () => 'mailgun',
       };
 
       const WrongEmailRecipient = createModelClass({
@@ -1871,6 +1919,7 @@ describe('Batch Sending Service', function () {
         models: { EmailRecipient },
         sendingService: {
           getMaximumRecipients: () => 5,
+          getProviderName: () => 'mailgun',
         },
       });
 

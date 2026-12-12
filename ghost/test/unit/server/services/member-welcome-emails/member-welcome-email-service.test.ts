@@ -431,7 +431,11 @@ describe('MemberWelcomeEmailService', function () {
           .slice(0, 32)}@${DOMAIN}`;
         const own = variables[recipient.email];
         assert.equal(own.message_id, expectedMessageId);
-        assert.deepEqual(result.get(stepId), { sent: true, messageId: expectedMessageId });
+        assert.deepEqual(result.get(stepId), {
+          sent: true,
+          messageId: expectedMessageId,
+          provider: 'mailgun',
+        });
         assert.equal(own.name, recipient.name);
         assert.equal(own.email, recipient.email);
         const unsubscribeUrl = new URL(own.list_unsubscribe);

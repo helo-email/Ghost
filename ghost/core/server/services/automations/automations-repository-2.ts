@@ -1,3 +1,4 @@
+import type { EmailProviderName } from '../../lib/email-providers/provider';
 import type { AutomationStepTerminalStatus } from './automation-step-status';
 import type { AutomationTriggerRule } from './trigger-rules';
 import type { Promisable, ReadonlyDeep } from 'type-fest';
@@ -44,10 +45,24 @@ export type AutomatedEmailRecipientTrackingData = {
   automationActionRevisionId: string;
 };
 
+/** A message an email provider accepted, by the id it gave it */
+export type ProviderMessage = Readonly<{
+  provider: EmailProviderName;
+  messageId: string;
+}>;
+
+/** An automation email recipient found by its provider message id */
+export type AutomatedEmailRecipientByMessageId = Readonly<{
+  id: string;
+  messageId: string;
+  automationActionRevisionId: string;
+}>;
+
 export type RecordEmailSentOptions = Readonly<{
   automationActionRevisionId: string;
   automationRunStepId: string;
-  mailgunMessageId?: string;
+  /** Absent when no provider is configured and nothing was sent */
+  providerMessage?: ProviderMessage;
   memberEmail: string;
   memberId: string;
   memberName: string | null;
@@ -67,9 +82,16 @@ export type EmailRecipientToInsert = {
   automation_action_revision_id: string;
   automation_run_step_id: string;
   mailgun_message_id?: string;
+  helo_message_id?: string;
   track_clicks: boolean;
   track_opens: boolean;
 };
+
+/** The column holding each provider's message id */
+export const MESSAGE_ID_COLUMNS = {
+  mailgun: 'mailgun_message_id',
+  helo: 'helo_message_id',
+} as const satisfies Record<EmailProviderName, keyof EmailRecipientToInsert>;
 
 export type LockedRunStep = Readonly<{
   id: string;
@@ -242,6 +264,16 @@ export type AutomationsRepository2<Connection> = {
 
   /** Prevent concurrent publication and deletion of an automation's trigger label. */
   lockAutomationChanges: (connection: Connection) => Promisable<void>;
+
+  /**
+   * Find sent automation emails by the ids their provider gave them. Recipients of legacy welcome
+   * emails, which have no action revision, aren't included.
+   */
+  selectEmailRecipientsByMessageIds: (
+    connection: Connection,
+    provider: EmailProviderName,
+    messageIds: readonly string[],
+  ) => Promisable<AutomatedEmailRecipientByMessageId[]>;
 
   /** Lock recipients whose first open has not yet been recorded. */
   lockNotYetOpenedEmailRecipients: (

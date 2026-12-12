@@ -5,15 +5,17 @@ import ObjectId from 'bson-objectid';
 import type { ReadonlyDeep } from 'type-fest';
 import { AutoFillingMap } from '#support/collections';
 import type { AutomationStepTerminalStatus } from './automation-step-status';
-import type {
-  AutomationsRepository2,
-  AutomatedEmailRecipientTrackingData,
-  EmailRecipientToInsert,
-  LockedRunStep,
-  RecordEmailSentOptions,
-  RunStepToInsert,
-  RunToInsert,
-  TrackEmailClickedOptions,
+import type { EmailProviderName } from '../../lib/email-providers/provider';
+import {
+  MESSAGE_ID_COLUMNS,
+  type AutomationsRepository2,
+  type AutomatedEmailRecipientTrackingData,
+  type EmailRecipientToInsert,
+  type LockedRunStep,
+  type RecordEmailSentOptions,
+  type RunStepToInsert,
+  type RunToInsert,
+  type TrackEmailClickedOptions,
 } from './automations-repository-2';
 import { AUTOMATION_RUN_STEP_PRIORITY_HIGH, AUTOMATION_RUN_STEP_PRIORITY_LOW } from './constants';
 import { StartAutomationsPollEvent } from './events/start-automations-poll-event';
@@ -125,6 +127,18 @@ export const createAutomationsApi2 = <RepositoryTransaction>({
 
         return nextReadyAt;
       }),
+
+    getAutomatedEmailRecipientsByMessageIds: async (
+      provider: EmailProviderName,
+      messageIds: readonly string[],
+    ) => {
+      if (messageIds.length === 0) {
+        return [];
+      }
+      return await repository.withConnection((connection) =>
+        repository.selectEmailRecipientsByMessageIds(connection, provider, messageIds),
+      );
+    },
 
     getMemberEnrollments: (memberId: string): Promise<string[]> =>
       repository.withConnection(
@@ -334,7 +348,7 @@ export const createAutomationsApi2 = <RepositoryTransaction>({
     recordEmailSent: async ({
       automationActionRevisionId,
       automationRunStepId,
-      mailgunMessageId,
+      providerMessage,
       memberEmail,
       memberId,
       memberName,
@@ -353,7 +367,9 @@ export const createAutomationsApi2 = <RepositoryTransaction>({
         member_name: memberName,
         automation_action_revision_id: automationActionRevisionId,
         automation_run_step_id: automationRunStepId,
-        ...(mailgunMessageId ? { mailgun_message_id: mailgunMessageId } : {}),
+        ...(providerMessage
+          ? { [MESSAGE_ID_COLUMNS[providerMessage.provider]]: providerMessage.messageId }
+          : {}),
         track_clicks: trackClicks,
         track_opens: trackOpens,
       };

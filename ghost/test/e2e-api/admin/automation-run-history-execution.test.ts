@@ -100,7 +100,7 @@ describe('Automation run history from the execution', function () {
               new Map(
                 recipients.map(({ stepId }) => [
                   stepId,
-                  { sent: true, messageId: `${stepId}@history.example.com` },
+                  { sent: true, messageId: `${stepId}@history.example.com`, provider: 'mailgun' },
                 ]),
               ),
           ),

@@ -80,8 +80,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
   let renderer: { getSegments: sinon.SinonStub };
   let segmenter: { getMemberFilterForSegment: sinon.SinonStub };
   let sender: {
+    name: 'mailgun';
     capabilities: { scheduledDelivery: boolean };
     getMaximumRecipients: () => number;
+    getProviderName: () => 'mailgun';
     getTargetDeliveryWindow: () => number;
     sendBatch: sinon.SinonStub;
   };
@@ -119,8 +121,11 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     });
     sentry = { captureException: sinon.stub(), captureMessage: sinon.stub() };
     sender = {
+      name: 'mailgun',
       capabilities: { scheduledDelivery: true },
       getMaximumRecipients: () => 2,
+      // Some tests pass this provider as the sending service too
+      getProviderName: () => 'mailgun',
       getTargetDeliveryWindow: () => 0,
       sendBatch: sinon.stub().resolves({ messageId: 'accepted', providerBatchId: null }),
     };

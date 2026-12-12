@@ -1,11 +1,14 @@
-import type { AutomatedEmailRecipientTrackingData } from '../automations/automations-repository-2';
+import type { EmailProviderName } from '../../lib/email-providers/provider';
+import type {
+  AutomatedEmailRecipientByMessageId,
+  AutomatedEmailRecipientTrackingData,
+} from '../automations/automations-repository-2';
 import type * as automationsApi from '../automations/automations-api';
-import type { AutomatedEmailRecipientWithMailgunId } from '../automations/automations-repository';
 import type { BatchEventProcessor } from './batch-event-processor';
 import { EventProcessingResult } from './event-processing-result';
 
 type AutomationsApi = {
-  getAutomatedEmailRecipientsByMailgunIds: typeof automationsApi.getAutomatedEmailRecipientsByMailgunIds;
+  getAutomatedEmailRecipientsByMessageIds: typeof automationsApi.getAutomatedEmailRecipientsByMessageIds;
   trackEmailDeliveredAndOpened: typeof automationsApi.trackEmailDeliveredAndOpened;
 };
 
@@ -23,32 +26,24 @@ const getProviderMessageIds = (events: Iterable<EmailAnalyticsEvent>): Set<strin
   return result;
 };
 
-const getAutomatedEmailRecipients = async (
-  automationsApi: AutomationsApi,
-  providerMessageIds: Set<string>,
-): Promise<AutomatedEmailRecipientWithMailgunId[]> =>
-  providerMessageIds.size
-    ? await automationsApi.getAutomatedEmailRecipientsByMailgunIds(Array.from(providerMessageIds))
-    : [];
-
 const getAutomatedEmailRecipientsByMessageId = (
-  automatedEmailRecipients: Iterable<AutomatedEmailRecipientWithMailgunId>,
-): Map<string, AutomatedEmailRecipientWithMailgunId> => {
-  const result = new Map<string, AutomatedEmailRecipientWithMailgunId>();
+  automatedEmailRecipients: Iterable<AutomatedEmailRecipientByMessageId>,
+): Map<string, AutomatedEmailRecipientByMessageId> => {
+  const result = new Map<string, AutomatedEmailRecipientByMessageId>();
   for (const automatedEmailRecipient of automatedEmailRecipients) {
-    result.set(automatedEmailRecipient.mailgun_message_id, automatedEmailRecipient);
+    result.set(automatedEmailRecipient.messageId, automatedEmailRecipient);
   }
   return result;
 };
 
 const trackEarliest = (
   map: Map<string, AutomatedEmailRecipientTrackingData>,
-  recipient: AutomatedEmailRecipientWithMailgunId,
+  recipient: AutomatedEmailRecipientByMessageId,
   field: 'deliveredAt' | 'openedAt',
   timestamp: Date,
 ): void => {
   const events = map.get(recipient.id) ?? {
-    automationActionRevisionId: recipient.automation_action_revision_id,
+    automationActionRevisionId: recipient.automationActionRevisionId,
   };
   const existing = events[field];
   if (!existing || timestamp < existing) {
@@ -59,9 +54,18 @@ const trackEarliest = (
 
 export class AutomationEmailAnalyticsBatchProcessor implements BatchEventProcessor {
   #automationsApi;
+  #provider;
 
-  constructor({ automationsApi }: { automationsApi: AutomationsApi }) {
+  /** @param provider The provider whose events this processes, and whose message ids they carry */
+  constructor({
+    automationsApi,
+    provider,
+  }: {
+    automationsApi: AutomationsApi;
+    provider: EmailProviderName;
+  }) {
     this.#automationsApi = automationsApi;
+    this.#provider = provider;
   }
 
   async processBatch(
@@ -71,10 +75,12 @@ export class AutomationEmailAnalyticsBatchProcessor implements BatchEventProcess
   ): Promise<void> {
     const providerMessageIds = getProviderMessageIds(events);
 
-    const automatedEmailRecipients = await getAutomatedEmailRecipients(
-      this.#automationsApi,
-      providerMessageIds,
-    );
+    const automatedEmailRecipients = providerMessageIds.size
+      ? await this.#automationsApi.getAutomatedEmailRecipientsByMessageIds(
+          this.#provider,
+          Array.from(providerMessageIds),
+        )
+      : [];
     const automatedEmailRecipientsByMessageId =
       getAutomatedEmailRecipientsByMessageId(automatedEmailRecipients);
 

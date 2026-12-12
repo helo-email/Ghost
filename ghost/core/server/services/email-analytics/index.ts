@@ -83,12 +83,12 @@ export const init = ({
 }: {
   automationsApi: Pick<
     typeof AutomationsApi,
-    'getAutomatedEmailRecipientsByMailgunIds' | 'trackEmailDeliveredAndOpened'
+    'getAutomatedEmailRecipientsByMessageIds' | 'trackEmailDeliveredAndOpened'
   >;
   config: Pick<ConfigInstance, 'get'>;
   db: { knex: Knex };
   domainEvents: Pick<typeof DomainEvents, 'dispatch'>;
-  emailProvider: Pick<EmailProvider, 'events' | 'capabilities'>;
+  emailProvider: Pick<EmailProvider, 'name' | 'events' | 'capabilities'>;
   emailSuppressionList: Pick<typeof EmailSuppressionList, 'removeComplaint' | 'removeUnsubscribe'>;
   ghostServer?: ShutdownRegistry;
   giftDeliveryService: Pick<GiftDeliveryService, 'recordOutcome'>;
@@ -191,6 +191,7 @@ export const init = ({
     createEventProcessor: () =>
       new AutomationEmailAnalyticsBatchProcessor({
         automationsApi,
+        provider: emailProvider.name,
       }),
   });
 

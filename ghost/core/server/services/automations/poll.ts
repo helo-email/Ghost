@@ -5,6 +5,7 @@ import type { AutomationsApi2 } from './automations-api-2';
 import type { RecordEmailSentOptions } from './automations-repository-2';
 import type { AutomationStepToRun, AutomationsRepository } from './automations-repository';
 import type { EmailProviderError } from '../../lib/email-providers/errors';
+import type { EmailProviderName } from '../../lib/email-providers/provider';
 import logging from '@tryghost/logging';
 import errors from '@tryghost/errors';
 import { AutoFillingMap } from '#support/collections';
@@ -48,7 +49,8 @@ type MemberWelcomeEmailService = {
  * provider is configured: nothing was sent, but the step still counts as done.
  */
 type AutomationEmailSendResult =
-  | { sent: true; messageId: string | null }
+  | { sent: true; messageId: string; provider: EmailProviderName }
+  | { sent: true; messageId: null }
   | { sent: false; error: EmailProviderError };
 
 type WaitStep = Extract<AutomationStepToRun, { type: 'wait' }>;
@@ -68,7 +70,7 @@ type EmailSendResult = { emailSend: EmailSend } & (
     }
   | {
       sent: true;
-      toRecord: Pick<RecordEmailSentOptions, 'mailgunMessageId' | 'trackClicks' | 'trackOpens'>;
+      toRecord: Pick<RecordEmailSentOptions, 'providerMessage' | 'trackClicks' | 'trackOpens'>;
     }
 );
 
@@ -498,7 +500,7 @@ const prepareEmailSends = async (
 const recordEmailSent = async (
   automationsApi: PollOptions['automationsApi'],
   { step, memberId, member }: EmailSend,
-  options: Pick<RecordEmailSentOptions, 'mailgunMessageId' | 'trackClicks' | 'trackOpens'>,
+  options: Pick<RecordEmailSentOptions, 'providerMessage' | 'trackClicks' | 'trackOpens'>,
 ): Promise<void> => {
   try {
     await automationsApi.recordEmailSent({
@@ -619,15 +621,18 @@ const sendEmailBatch = async ({
       return { emailSend, sent: false, err: sendResult.error };
     }
 
-    const { messageId } = sendResult;
     return {
       emailSend,
       sent: true,
       toRecord: {
-        ...(messageId ? { mailgunMessageId: messageId } : {}),
+        ...(sendResult.messageId
+          ? {
+              providerMessage: { provider: sendResult.provider, messageId: sendResult.messageId },
+            }
+          : {}),
         trackClicks,
         // Only an email the provider sent can produce open events.
-        trackOpens: trackOpens && Boolean(messageId),
+        trackOpens: trackOpens && Boolean(sendResult.messageId),
       },
     };
   });
@@ -699,7 +704,7 @@ const sendEmails = async ({
       });
       const nextReadyAts = await settle(sendResults);
       const sentWithMessageId = sendResults.some(
-        (sendResult) => sendResult.sent && Boolean(sendResult.toRecord.mailgunMessageId),
+        (sendResult) => sendResult.sent && Boolean(sendResult.toRecord.providerMessage),
       );
       return { nextReadyAts, sentWithMessageId };
     }),

@@ -44,6 +44,7 @@ export const createTestAutomationsRepository2 = (
       'lockActionRevisions',
       'lockAutomationChanges',
       'lockNotYetOpenedEmailRecipients',
+      'selectEmailRecipientsByMessageIds',
       'setEmailRecipientClickedAt',
       'setEmailRecipientDeliveredAndOpenedAt',
       'updateLockedRunStep',

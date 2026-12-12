@@ -256,7 +256,7 @@ describe('Automation email analytics', function () {
     await persistEmailSent({
       automationActionRevisionId: revision.id,
       automationRunStepId: step.id,
-      mailgunMessageId,
+      providerMessage: { provider: 'mailgun', messageId: mailgunMessageId },
       memberEmail: member.email,
       memberId: member.id,
       memberName: member.name,
@@ -497,7 +497,7 @@ describe('Automation email analytics', function () {
       await persistEmailSent({
         automationActionRevisionId: revision.id,
         automationRunStepId: step.id,
-        mailgunMessageId,
+        providerMessage: { provider: 'mailgun', messageId: mailgunMessageId },
         memberEmail: member.email,
         memberId: member.id,
         memberName: member.name,

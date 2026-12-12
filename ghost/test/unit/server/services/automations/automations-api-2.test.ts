@@ -164,6 +164,38 @@ describe('automations API', function () {
     );
   });
 
+  alphabeticalDescribe('getAutomatedEmailRecipientsByMessageIds', function () {
+    it("finds recipients by their provider's message ids", async function () {
+      const recipients = [
+        {
+          id: 'recipient-id',
+          messageId: 'helo-message',
+          automationActionRevisionId: 'revision-id',
+        },
+      ];
+      const repository = createTestAutomationsRepository2({
+        selectEmailRecipientsByMessageIds: (_connection, provider, messageIds) => {
+          assert.equal(provider, 'helo');
+          assert.deepEqual(messageIds, ['helo-message']);
+          return recipients;
+        },
+      });
+
+      assert.deepEqual(
+        await createApi({ repository }).getAutomatedEmailRecipientsByMessageIds('helo', [
+          'helo-message',
+        ]),
+        recipients,
+      );
+    });
+
+    it('returns nothing for no message ids', async function () {
+      const api = createApi({ repository: createTestAutomationsRepository2() });
+
+      assert.deepEqual(await api.getAutomatedEmailRecipientsByMessageIds('mailgun', []), []);
+    });
+  });
+
   alphabeticalDescribe('getMemberEnrollments', function () {
     it('returns automation IDs from the repository', async function () {
       const memberId = ObjectId().toHexString();
@@ -793,14 +825,14 @@ describe('automations API', function () {
     const options = {
       automationActionRevisionId: 'revision-id',
       automationRunStepId: 'step-id',
-      mailgunMessageId: 'mailgun-message-id',
+      providerMessage: { provider: 'mailgun', messageId: 'mailgun-message-id' },
       memberEmail: 'member@example.com',
       memberId: 'member-id',
       memberName: 'Test Member',
       memberUuid: '00000000-0000-4000-8000-000000000001',
       trackClicks: true,
       trackOpens: false,
-    };
+    } as const;
 
     let repository: ReturnType<typeof createTestAutomationsRepository2>;
     let calls: string[];
@@ -875,13 +907,25 @@ describe('automations API', function () {
       expect(repository.insertEmailRecipient).toHaveBeenCalledOnce();
     });
 
-    it('records recipients without a Mailgun message ID or member name', async function () {
-      const { mailgunMessageId: _mailgunMessageId, ...withoutMailgunId } = options;
+    it("records a Helo message id in Helo's column", async function () {
+      await createApi({ repository }).recordEmailSent({
+        ...options,
+        providerMessage: { provider: 'helo', messageId: 'helo-message-id' },
+      });
 
-      await createApi({ repository }).recordEmailSent({ ...withoutMailgunId, memberName: null });
+      const recipient = vi.mocked(repository.insertEmailRecipient).mock.calls[0][1];
+      expect(recipient.helo_message_id).toBe('helo-message-id');
+      expect(recipient).not.toHaveProperty('mailgun_message_id');
+    });
+
+    it('records recipients without a message id or member name', async function () {
+      const { providerMessage: _providerMessage, ...withoutMessage } = options;
+
+      await createApi({ repository }).recordEmailSent({ ...withoutMessage, memberName: null });
 
       const recipient = vi.mocked(repository.insertEmailRecipient).mock.calls[0][1];
       expect(recipient).not.toHaveProperty('mailgun_message_id');
+      expect(recipient).not.toHaveProperty('helo_message_id');
       expect(recipient.member_name).toBeNull();
     });
 

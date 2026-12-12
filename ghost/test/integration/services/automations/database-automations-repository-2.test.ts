@@ -1123,6 +1123,7 @@ describe('database automations repository', function () {
       expect(await findRecipient(recipient.id)).toEqual({
         ...recipient,
         automated_email_id: null,
+        helo_message_id: null,
         delivered_at: null,
         opened_at: null,
         clicked_at: null,
@@ -1486,6 +1487,80 @@ describe('database automations repository', function () {
       } finally {
         await trx.rollback();
       }
+    });
+  });
+
+  alphabeticalDescribe('selectEmailRecipientsByMessageIds', function () {
+    const fixture = useEmailClickFixture();
+    const { repository } = fixture;
+    const legacyRecipientId = ObjectId().toHexString();
+
+    beforeEach(async function () {
+      const recipient = await knex('automated_email_recipients')
+        .where('id', fixture.recipientId)
+        .first();
+      await knex('automated_email_recipients')
+        .where('id', fixture.recipientId)
+        .update({ helo_message_id: 'helo-message' });
+      await knex('automated_email_recipients').insert([
+        {
+          ...recipient,
+          id: ObjectId().toHexString(),
+          automation_action_revision_id: fixture.revisionIds[1],
+          mailgun_message_id: 'mailgun-message',
+        },
+        {
+          ...recipient,
+          id: legacyRecipientId,
+          automation_action_revision_id: null,
+          helo_message_id: 'legacy-message',
+        },
+      ]);
+    });
+
+    afterEach(async function () {
+      await knex('automated_email_recipients').where('id', legacyRecipientId).delete();
+    });
+
+    it("finds recipients by the message id in their provider's column", async function () {
+      expect(
+        await repository.selectEmailRecipientsByMessageIds(knex, 'helo', [
+          'helo-message',
+          'mailgun-message',
+        ]),
+      ).toEqual([
+        {
+          id: fixture.recipientId,
+          messageId: 'helo-message',
+          automationActionRevisionId: fixture.revisionIds[0],
+        },
+      ]);
+      expect(
+        await repository.selectEmailRecipientsByMessageIds(knex, 'mailgun', [
+          'helo-message',
+          'mailgun-message',
+        ]),
+      ).toMatchObject([
+        { messageId: 'mailgun-message', automationActionRevisionId: fixture.revisionIds[1] },
+      ]);
+    });
+
+    it('leaves out recipients of legacy welcome emails, which have no action revision', async function () {
+      expect(
+        await repository.selectEmailRecipientsByMessageIds(knex, 'helo', ['legacy-message']),
+      ).toEqual([]);
+    });
+
+    it('returns nothing without querying for an empty list', async function () {
+      const query = vi.fn();
+      knex.on('query', query);
+      onTestFinished(() => {
+        knex.off('query', query);
+      });
+
+      expect(await repository.selectEmailRecipientsByMessageIds(knex, 'mailgun', [])).toEqual([]);
+
+      expect(query).not.toHaveBeenCalled();
     });
   });
 

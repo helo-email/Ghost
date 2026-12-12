@@ -635,6 +635,7 @@ class BatchSendingService {
       attemptId,
     });
     const batchSize = this.#sendingService.getMaximumRecipients();
+    const emailProvider = this.#sendingService.getProviderName();
     const warmupLimit = this.#getDomainWarmupLimit(email);
     let candidateCount = 0;
     let excludedCount = 0;
@@ -658,6 +659,7 @@ class BatchSendingService {
               segment,
               attemptId,
               page,
+              emailProvider,
             },
             signal,
           );
@@ -670,7 +672,7 @@ class BatchSendingService {
     return { candidateCount, excludedCount };
   }
 
-  async #prepareSweptPage({ email, segment, attemptId, page }, signal) {
+  async #prepareSweptPage({ email, segment, attemptId, page, emailProvider }, signal) {
     const rows = await this.retryDb(
       () => {
         this.#checkPreparationActive(signal);
@@ -704,6 +706,7 @@ class BatchSendingService {
       members: rows,
       attemptId,
       useFallbackDomain: page.useFallbackDomain,
+      emailProvider,
       signal,
     });
     return page.ids.length - rows.length + excludedCount;
@@ -771,13 +774,21 @@ class BatchSendingService {
     return Infinity;
   }
 
-  async #preparePage({ email, segment, members, attemptId, useFallbackDomain, signal }) {
+  async #preparePage({
+    email,
+    segment,
+    members,
+    attemptId,
+    useFallbackDomain,
+    emailProvider,
+    signal,
+  }) {
     this.#checkPreparationActive(signal);
     const snapshot = this.#snapshotPreparationMembers(email, members, attemptId);
     if (snapshot.length > 0) {
       await this.#createBatchWithRecovery(
         email,
-        { segment, members: snapshot, useFallbackDomain },
+        { segment, members: snapshot, useFallbackDomain, emailProvider },
         attemptId,
         signal,
       );
@@ -1054,7 +1065,7 @@ class BatchSendingService {
 
   async #createBatchWithRecovery(
     email,
-    { segment, members, useFallbackDomain },
+    { segment, members, useFallbackDomain, emailProvider },
     attemptId,
     signal,
   ) {
@@ -1065,6 +1076,7 @@ class BatchSendingService {
       segment,
       members,
       useFallbackDomain,
+      emailProvider,
       batchId: ObjectID().toHexString(),
       attemptId,
     };
@@ -1110,10 +1122,11 @@ class BatchSendingService {
   }
 
   async #createOrRecoverBatch(operation) {
-    const { email, segment, members, useFallbackDomain, batchId } = operation;
+    const { email, segment, members, useFallbackDomain, emailProvider, batchId } = operation;
     try {
       return await this.createBatch(email, segment, members, {
         useFallbackDomain,
+        emailProvider,
         batchId,
         recipientCount: members.length,
       });
@@ -1155,7 +1168,7 @@ class BatchSendingService {
   }
 
   #verifyRecoveredBatch(
-    { email, batchId, segment, members, useFallbackDomain },
+    { email, batchId, segment, members, useFallbackDomain, emailProvider },
     committed,
     recipients,
   ) {
@@ -1179,6 +1192,7 @@ class BatchSendingService {
       committed.get('email_id') !== email.id ||
       (committed.get('member_segment') ?? null) !== (segment ?? null) ||
       Boolean(committed.get('fallback_sending_domain')) !== Boolean(useFallbackDomain) ||
+      (committed.get('email_provider') ?? null) !== (emailProvider ?? null) ||
       committed.get('recipient_count') !== members.length ||
       JSON.stringify(identities) !== JSON.stringify(intended)
     ) {
@@ -1202,6 +1216,7 @@ class BatchSendingService {
    * @param {object[]} members
    * @param {object} options
    * @param {boolean} options.useFallbackDomain
+   * @param {import('../../lib/email-providers/provider').EmailProviderName} [options.emailProvider] The provider that will send the batch
    * @param {string} [options.batchId] Stable operation identity for accounted preparation
    * @param {number} [options.recipientCount] Expected size of the accounted recipient snapshot
    * @param {import('knex').Knex} [options.transacting]
@@ -1247,6 +1262,7 @@ class BatchSendingService {
         member_segment: segment,
         status: 'pending',
         fallback_sending_domain: Boolean(options.useFallbackDomain),
+        email_provider: options.emailProvider ?? null,
         ...(options.recipientCount !== undefined
           ? { recipient_count: options.recipientCount }
           : {}),
@@ -1543,6 +1559,7 @@ class BatchSendingService {
       succeeded = true;
       await this.#saveBatchStatus(batch, 'submitted', {
         mailgun_message_id: response.id,
+        helo_broadcast_id: response.providerBatchId,
         ...(this.#usesRecipientAccounting(email)
           ? {
               submitted_count: response.submittedCount,
@@ -1717,7 +1734,9 @@ class BatchSendingService {
         recipient_count: batch.get('recipient_count'),
         submitted_count: response.submittedCount,
         submission_excluded_count: response.submissionExcludedCount,
+        email_provider: batch.get('email_provider'),
         mailgun_message_id: response.id,
+        provider_batch_id: response.providerBatchId,
       },
       'Email batch submission accounted',
     );

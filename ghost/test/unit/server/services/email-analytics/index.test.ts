@@ -9,13 +9,14 @@ let init: Analytics['init'];
 
 describe('email analytics service', function () {
   const automationsApi = {
-    getAutomatedEmailRecipientsByMailgunIds: sinon.stub(),
+    getAutomatedEmailRecipientsByMessageIds: sinon.stub(),
     trackEmailDeliveredAndOpened: sinon.stub(),
   };
   const config = { get: sinon.stub() };
   const domainEvents = { dispatch: sinon.stub() };
   const metrics = { metric: sinon.stub() };
   const emailProvider = {
+    name: 'mailgun' as const,
     events: { fetchEvents: sinon.stub() },
     capabilities: {
       scheduledDelivery: true,

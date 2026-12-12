@@ -79,6 +79,7 @@ describe('Sending service', function () {
       const response = await sendingService.sendMessage(message);
       assert.deepEqual(response, {
         id: 'provider-123',
+        providerBatchId: null,
         submittedCount: 1,
         submissionExcludedCount: 1,
       });
@@ -90,6 +91,28 @@ describe('Sending service', function () {
         member_id: 'invalid',
         reason: 'invalid_email_address',
       });
+    });
+
+    it("returns the provider's own id for the batch", async function () {
+      sendStub.resolves({ messageId: null, providerBatchId: 'broadcast-1' });
+      const sendingService = new SendingService({
+        emailRenderer,
+        emailProvider,
+        senderPolicy,
+      });
+
+      const response = await sendingService.send(
+        {
+          post: {},
+          newsletter: {},
+          segment: null,
+          emailId: 'email',
+          members: [{ id: 'valid', email: 'a@example.com' }],
+        },
+        {},
+      );
+
+      assert.deepEqual(response, { id: null, providerBatchId: 'broadcast-1' });
     });
 
     it('completes an all-excluded accounted message without calling the provider', async function () {
@@ -109,7 +132,12 @@ describe('Sending service', function () {
         },
         { recipientAccounting: true },
       );
-      assert.deepEqual(response, { id: null, submittedCount: 0, submissionExcludedCount: 1 });
+      assert.deepEqual(response, {
+        id: null,
+        providerBatchId: null,
+        submittedCount: 0,
+        submissionExcludedCount: 1,
+      });
       sinon.assert.notCalled(sendStub);
     });
 

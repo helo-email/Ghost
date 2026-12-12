@@ -18,7 +18,7 @@ const {
  * @prop {Recipient[]} recipients
  * @prop {import("./email-renderer").ReplacementDefinition[]} replacementDefinitions
  *
- * @typedef {Pick<import('../../lib/email-providers/sending').EmailSender, 'capabilities' | 'getMaximumRecipients' | 'getTargetDeliveryWindow' | 'sendBatch'>} IEmailProviderService
+ * @typedef {Pick<import('../../lib/email-providers/sending').EmailSender, 'name' | 'capabilities' | 'getMaximumRecipients' | 'getTargetDeliveryWindow' | 'sendBatch'>} IEmailProviderService
  *
  * @typedef {object} Post
  * @typedef {object} Newsletter
@@ -64,6 +64,7 @@ const {
 /**
  * @typedef {object} EmailProviderSuccessResponse
  * @prop {string|null} id Null when the batch carries a per-recipient Message-Id
+ * @prop {string|null} providerBatchId The provider's own handle for the batch, when it has one
  * @prop {number} [submittedCount]
  * @prop {number} [submissionExcludedCount]
  */
@@ -97,6 +98,11 @@ class SendingService {
 
   getMaximumRecipients() {
     return this.#emailProvider.getMaximumRecipients();
+  }
+
+  /** @returns {import('../../lib/email-providers/provider').EmailProviderName} */
+  getProviderName() {
+    return this.#emailProvider.name;
   }
 
   /**
@@ -210,6 +216,7 @@ class SendingService {
     if (message.submissionExcludedCount !== undefined && message.data.recipients.length === 0) {
       return {
         id: null,
+        providerBatchId: null,
         submittedCount: 0,
         submissionExcludedCount: message.submissionExcludedCount,
       };
@@ -218,7 +225,7 @@ class SendingService {
     const startTime = Date.now();
     const result = await this.#emailProvider.sendBatch(message.data, message.options);
     logging.info(`Sent message (${Date.now() - startTime}ms)`);
-    const response = { id: result.messageId };
+    const response = { id: result.messageId, providerBatchId: result.providerBatchId };
     if (message.submissionExcludedCount === undefined) {
       return response;
     }
