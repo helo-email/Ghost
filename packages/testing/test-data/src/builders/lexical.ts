@@ -32,6 +32,12 @@ interface CardNode {
 }
 
 const CARD_DEFAULTS: Record<string, CardNode> = {
+  // Shown only in the newsletter, where `{first_name}` and the like are replaced per member
+  email: {
+    type: 'email',
+    version: 1,
+    html: '<p>Hey {first_name, "there"},</p>',
+  },
   header: {
     type: 'header',
     version: 2,

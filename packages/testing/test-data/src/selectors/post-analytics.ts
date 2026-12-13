@@ -18,6 +18,8 @@ export const giftLinkCardVisitors = 'gift-link-card-visitors';
 export const statsFilterContainer = 'stats-filter-container';
 export const statsFilterClearButton = 'stats-filter-clear-button';
 export const emailSendingStatusLine = 'email-sending-status-line';
+export const newsletterSentKpi = 'newsletter-sent-kpi';
+export const newsletterOpenedKpi = 'newsletter-opened-kpi';
 /** Per-row testid prefixes; append the source domain / country code. */
 export const sourceRowPrefix = 'source-row-';
 export const locationRowPrefix = 'location-row-';

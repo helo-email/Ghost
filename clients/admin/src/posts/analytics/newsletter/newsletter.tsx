@@ -367,7 +367,10 @@ const Newsletter: React.FC = () => {
                 <div
                   className={`grid ${chartHeaderClass} items-stretch border-b ${isNewsletterDataHidden ? 'pointer-events-none opacity-40' : ''}`}
                 >
-                  <KpiCard className="group relative isolate grow p-3 md:px-6 md:py-5">
+                  <KpiCard
+                    className="group relative isolate grow p-3 md:px-6 md:py-5"
+                    data-testid="newsletter-sent-kpi"
+                  >
                     {!isNewsletterDataHidden && (
                       <KpiCardMoreButton
                         onClick={() => {
@@ -393,7 +396,7 @@ const Newsletter: React.FC = () => {
                   </KpiCard>
 
                   {emailTrackOpensEnabled && (
-                    <KpiCard className="p-3 md:px-6 md:py-5">
+                    <KpiCard className="p-3 md:px-6 md:py-5" data-testid="newsletter-opened-kpi">
                       {!isNewsletterDataHidden && (
                         <KpiCardMoreButton
                           onClick={() => {
