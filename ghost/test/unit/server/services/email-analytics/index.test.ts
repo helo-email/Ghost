@@ -25,6 +25,11 @@ describe('email analytics service', function () {
       eventConsistencyWindowMs: 30 * 60 * 1000,
     },
   };
+  const heloProvider = {
+    ...emailProvider,
+    name: 'helo' as const,
+    events: { fetchEvents: sinon.stub() },
+  };
   const giftDeliveryService = { recordOutcome: sinon.stub() };
 
   let newslettersInit: sinon.SinonStub;
@@ -73,7 +78,7 @@ describe('email analytics service', function () {
         }),
       },
       domainEvents,
-      emailProvider,
+      emailProviders: { active: emailProvider, others: [] },
       emailSuppressionList: {
         removeComplaint: sinon.stub(),
         removeUnsubscribe: sinon.stub(),
@@ -121,7 +126,9 @@ describe('email analytics service', function () {
   it('signals every pipeline before the HTTP drain and re-arms them on restart', function () {
     const registerPreStopTask = sinon.stub();
     init({ ...dependencies, ghostServer: { registerPreStopTask } });
-    const wrappers = [analytics.getNewsletters(), analytics.getAutomations(), analytics.getGifts()];
+    const wrappers = [newslettersInit, automationsInit, giftsInit].map(
+      (constructor) => constructor.firstCall.returnValue,
+    );
 
     sinon.assert.calledThrice(registerPreStopTask);
     assert.deepEqual(
@@ -170,6 +177,7 @@ describe('email analytics service', function () {
             opened: 'opened_at',
             failed: 'failed_at',
           },
+          providerScope: { kind: 'batch-provider', provider: 'mailgun', batchIdColumn: 'batch_id' },
         },
         metrics,
         createEventProcessor: sinon.match.func,
@@ -195,6 +203,7 @@ describe('email analytics service', function () {
             delivered: 'delivered_at',
             opened: 'opened_at',
           },
+          providerScope: { kind: 'provider-message-id', column: 'mailgun_message_id' },
         },
         metrics,
         createEventProcessor: sinon.match.func,
@@ -220,11 +229,63 @@ describe('email analytics service', function () {
             delivered: 'outcome_at',
             failed: 'outcome_at',
           },
+          providerScope: { kind: 'provider-column', provider: 'mailgun', column: 'email_provider' },
         },
         metrics,
         createEventProcessor: sinon.match.func,
       }),
     );
+  });
+
+  it('reads every other provider on its own jobs and its own sends', function () {
+    init({ ...dependencies, emailProviders: { active: emailProvider, others: [heloProvider] } });
+
+    sinon.assert.calledTwice(newslettersInit);
+    sinon.assert.calledWithMatch(newslettersInit.secondCall, {
+      emailProvider: heloProvider,
+      jobNames: {
+        latestNonOpened: 'email-analytics-helo-latest-others',
+        missing: 'email-analytics-helo-missing',
+        latestOpened: 'email-analytics-helo-latest-opened',
+        scheduled: 'email-analytics-helo-scheduled',
+      },
+      cursorSeed: {
+        providerScope: { kind: 'batch-provider', provider: 'helo', batchIdColumn: 'batch_id' },
+      },
+    });
+    sinon.assert.calledTwice(automationsInit);
+    sinon.assert.calledWithMatch(automationsInit.secondCall, {
+      emailProvider: heloProvider,
+      jobNames: { latestOpened: 'email-analytics-helo-automation-latest-opened' },
+      cursorSeed: {
+        providerScope: { kind: 'provider-message-id', column: 'helo_message_id' },
+      },
+    });
+    sinon.assert.calledTwice(giftsInit);
+    sinon.assert.calledWithMatch(giftsInit.secondCall, {
+      emailProvider: heloProvider,
+      jobNames: { latestOpened: 'email-analytics-helo-gifts-latest-opened' },
+      cursorSeed: {
+        providerScope: { kind: 'provider-column', provider: 'helo', column: 'email_provider' },
+      },
+    });
+  });
+
+  it("keeps Mailgun job names and renames every other provider's", function () {
+    const jobNames = {
+      latestNonOpened: 'email-analytics-latest-others',
+      missing: 'email-analytics-missing',
+      latestOpened: 'email-analytics-latest-opened',
+      scheduled: 'email-analytics-scheduled',
+    };
+
+    assert.equal(analytics.jobNamesFor('mailgun', jobNames), jobNames);
+    assert.deepEqual(analytics.jobNamesFor('helo', jobNames), {
+      latestNonOpened: 'email-analytics-helo-latest-others',
+      missing: 'email-analytics-helo-missing',
+      latestOpened: 'email-analytics-helo-latest-opened',
+      scheduled: 'email-analytics-helo-scheduled',
+    });
   });
 
   it('registers Prometheus metrics for member stat aggregation', function () {

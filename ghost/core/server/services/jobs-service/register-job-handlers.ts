@@ -1,7 +1,7 @@
 import EmailAnalyticsGiftFetchLatestJob from '../email-analytics/jobs/email-analytics-gift-fetch-latest-job';
 import EmailAnalyticsAutomationFetchLatestJob from '../email-analytics/jobs/email-analytics-automation-fetch-latest-job';
 import EmailAnalyticsFetchLatestJob from '../email-analytics/jobs/email-analytics-fetch-latest-job';
-import type { EmailAnalyticsServiceWrapper } from '../email-analytics/email-analytics-service-wrapper';
+import type { EmailAnalyticsPipeline } from '../email-analytics/email-analytics-pipeline';
 import { JobsService } from './jobs-service';
 import type { JobHandlingOptions } from './jobs-service';
 import type { GiftService } from '../gifts/gift-service';
@@ -43,9 +43,9 @@ const EMAIL_QUEUE: JobHandlingOptions = { queue: 'email', concurrency: 2 };
 
 interface RegisterJobHandlersDependencies {
   jobsService: JobsService;
-  gifts: Pick<EmailAnalyticsServiceWrapper, 'startFetch'>;
-  automationAnalytics: Pick<EmailAnalyticsServiceWrapper, 'startFetch'>;
-  newsletters: Pick<EmailAnalyticsServiceWrapper, 'startFetch'>;
+  gifts: Pick<EmailAnalyticsPipeline, 'startFetch'>;
+  automationAnalytics: Pick<EmailAnalyticsPipeline, 'startFetch'>;
+  newsletters: Pick<EmailAnalyticsPipeline, 'startFetch'>;
   memberJobs: {
     cleanTokens(): Promise<number>;
     cleanExpiredComped(): Promise<unknown>;

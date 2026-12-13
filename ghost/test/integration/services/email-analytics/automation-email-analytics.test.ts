@@ -84,7 +84,7 @@ function mailgunEvent({
 }
 
 function clearInMemoryCursors() {
-  for (const fetchData of Object.values(getAutomations().service.getStatus())) {
+  for (const fetchData of Object.values(getAutomations().active.service.getStatus())) {
     delete fetchData.lastEventTimestamp;
     delete fetchData.lastBegin;
   }
@@ -307,7 +307,7 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    const eventCount = await getAutomations().fetchLatestNonOpenedEvents();
+    const eventCount = await getAutomations().active.fetchLatestNonOpenedEvents();
     assert.equal(eventCount, 1);
 
     const updated = await readRecipient(recipient.id);
@@ -332,7 +332,7 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    const eventCount = await getAutomations().fetchLatestOpenedEvents();
+    const eventCount = await getAutomations().active.fetchLatestOpenedEvents();
     assert.equal(eventCount, 1);
 
     const updated = await readRecipient(recipient.id);
@@ -369,7 +369,7 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    const eventCount = await getAutomations().fetchLatestOpenedEvents();
+    const eventCount = await getAutomations().active.fetchLatestOpenedEvents();
     assert.equal(eventCount, 2);
 
     const updated = await readRecipient(recipient.id);
@@ -407,7 +407,7 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    await getAutomations().fetchLatestOpenedEvents();
+    await getAutomations().active.fetchLatestOpenedEvents();
 
     const updatedRevision = await readRevision(revision.id);
     assert.equal(updatedRevision.email_opened_count, 2);
@@ -426,12 +426,12 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    await getAutomations().fetchLatestOpenedEvents();
+    await getAutomations().active.fetchLatestOpenedEvents();
     assert.equal((await readRevision(revision.id)).email_opened_count, 1);
 
     // fetchMissing keeps its own cursor and sweeps a window overlapping the
     // one the opened job already covered, so it sees this open a second time.
-    const refetchedCount = await getAutomations().fetchMissing();
+    const refetchedCount = await getAutomations().active.fetchMissing();
     assert.equal(refetchedCount, 1, 'the missing-events job should see the same open again');
 
     assert.equal(
@@ -468,7 +468,7 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    const eventCount = await getAutomations().fetchLatestNonOpenedEvents();
+    const eventCount = await getAutomations().active.fetchLatestNonOpenedEvents();
     assert.equal(eventCount, 2, 'the unprocessable event is still counted as fetched');
 
     const updatedFirst = await readRecipient(first.id);
@@ -527,8 +527,8 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    await getAutomations().fetchLatestNonOpenedEvents();
-    await getAutomations().fetchLatestOpenedEvents();
+    await getAutomations().active.fetchLatestNonOpenedEvents();
+    await getAutomations().active.fetchLatestOpenedEvents();
 
     const updatedFirst = await readRecipient(first.recipient.id);
     const updatedSecond = await readRecipient(second.recipient.id);
@@ -553,7 +553,7 @@ describe('Automation email analytics', function () {
       }),
     ];
 
-    const eventCount = await getAutomations().fetchLatestNonOpenedEvents();
+    const eventCount = await getAutomations().active.fetchLatestNonOpenedEvents();
     assert.equal(eventCount, 0);
 
     const updated = await readRecipient(recipient.id);

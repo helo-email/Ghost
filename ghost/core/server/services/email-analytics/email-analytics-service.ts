@@ -2,7 +2,7 @@ import { EventProcessingResult } from './event-processing-result';
 import logging from '@tryghost/logging';
 import errors from '@tryghost/errors';
 import type { BatchEventProcessor } from './batch-event-processor';
-import type { Queries } from './lib/queries';
+import type { ProviderScope, Queries } from './lib/queries';
 
 /**
  * Data stored for the progress of a fetch operation.
@@ -52,6 +52,8 @@ export type JobNames = {
 export type CursorSeed = {
   tableName: string;
   eventColumns: Partial<Record<EmailAnalyticsEvent, string>>;
+  /** Seeds the cursor from these rows only, so one provider's events can't move another's */
+  providerScope?: ProviderScope;
 };
 
 export type EmailAnalyticsFetchResult = {

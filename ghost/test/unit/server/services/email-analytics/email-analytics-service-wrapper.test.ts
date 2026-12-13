@@ -11,8 +11,12 @@ import { JobsService } from '../../../../../core/server/services/jobs-service/jo
 import InMemoryJobsBackend from '../../../../../core/server/adapters/jobs/InMemoryJobsBackend';
 import { createLoggingFake } from '../../../../utils/logging-utils';
 
-function createEmailProvider(eventConsistencyWindowMs = 30 * 60 * 1000) {
+function createEmailProvider(
+  eventConsistencyWindowMs = 30 * 60 * 1000,
+  name: 'mailgun' | 'helo' = 'mailgun',
+) {
   return {
+    name,
     events: {
       fetchEvents: sinon.stub().resolves({
         safeCursor: null,
@@ -48,6 +52,7 @@ describe('EmailAnalyticsServiceWrapper', function () {
   function initWrapper(
     logName: keyof typeof jobTypes,
     configOverrides: Record<string, unknown> = {},
+    provider: 'mailgun' | 'helo' = 'mailgun',
   ) {
     const wrapper = new EmailAnalyticsServiceWrapper({
       logName,
@@ -56,7 +61,7 @@ describe('EmailAnalyticsServiceWrapper', function () {
         get: (key?: string) => (key ? configOverrides[key] : undefined),
       },
       queries: sinon.createStubInstance(Queries),
-      emailProvider: createEmailProvider(),
+      emailProvider: createEmailProvider(undefined, provider),
       stream: logName,
       jobNames: {
         latestNonOpened: 'email-analytics-latest-others',
@@ -95,11 +100,18 @@ describe('EmailAnalyticsServiceWrapper', function () {
     };
   }
 
-  function logLatestOpenedJob(logName: keyof typeof jobTypes) {
-    const wrapper = initWrapper(logName, {
-      'emailAnalytics:metrics:openThroughput:enabled': true,
-      'emailAnalytics:metrics:openThroughput:threshold': 0,
-    });
+  function logLatestOpenedJob(
+    logName: keyof typeof jobTypes,
+    provider: 'mailgun' | 'helo' = 'mailgun',
+  ) {
+    const wrapper = initWrapper(
+      logName,
+      {
+        'emailAnalytics:metrics:openThroughput:enabled': true,
+        'emailAnalytics:metrics:openThroughput:threshold': 0,
+      },
+      provider,
+    );
     wrapper._logJobCompletion('latest-opened', createFetchResult(), 2000);
 
     return wrapper;
@@ -187,6 +199,7 @@ describe('EmailAnalyticsServiceWrapper', function () {
 
     sinon.assert.calledOnceWithExactly(metricStub, 'email-analytics-open-throughput', {
       value: 5,
+      provider: 'mailgun',
       events: 10,
       duration: 2000,
     });
@@ -197,6 +210,7 @@ describe('EmailAnalyticsServiceWrapper', function () {
 
     sinon.assert.calledOnceWithExactly(metricStub, 'email-automations-analytics-open-throughput', {
       value: 5,
+      provider: 'mailgun',
       events: 10,
       duration: 2000,
     });
@@ -225,11 +239,29 @@ describe('EmailAnalyticsServiceWrapper', function () {
         system: {
           event: 'job.completed',
           job_type: 'email-analytics-fetch-latest',
+          provider: 'mailgun',
           task: 'latest-opened',
           event_count: 10,
         },
       }),
       sinon.match('[Background Job] email-analytics-fetch-latest processed'),
+    );
+  });
+
+  it('names any provider but Mailgun in its logs and metrics', function () {
+    const infoLog = sinon.stub(logging, 'info');
+
+    logLatestOpenedJob('newsletters', 'helo');
+
+    sinon.assert.calledWith(
+      infoLog,
+      sinon.match({ system: sinon.match({ event: 'job.completed', provider: 'helo' }) }),
+      sinon.match('| [EmailAnalytics:newsletters:helo] |'),
+    );
+    sinon.assert.calledOnceWithExactly(
+      metricStub,
+      'email-analytics-open-throughput',
+      sinon.match({ provider: 'helo' }),
     );
   });
 
@@ -311,6 +343,7 @@ describe('EmailAnalyticsServiceWrapper', function () {
       {
         system: {
           event: 'email_analytics_fetch_latest.completed',
+          provider: 'mailgun',
           event_count: 1,
           duration_ms: sinon.match.number,
         },

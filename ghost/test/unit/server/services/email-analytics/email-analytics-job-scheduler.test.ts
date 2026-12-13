@@ -302,8 +302,15 @@ describe('EmailAnalyticsJobScheduler', function () {
       { cron: '12 4/5 * * * *' },
     );
     sinon.assert.calledOnce(models.AutomatedEmailRecipient.query);
-    sinon.assert.calledOnceWithExactly(automationsQuery.where, 'created_at', '>', sinon.match.date);
-    sinon.assert.calledOnceWithExactly(automationsQuery.whereNotNull, 'mailgun_message_id');
+    sinon.assert.calledTwice(automationsQuery.where);
+    sinon.assert.calledWithExactly(automationsQuery.where, 'created_at', '>', sinon.match.date);
+    const sentByAnyProvider = automationsQuery.where.secondCall.args[0];
+    const group = { whereNotNull: sinon.stub(), orWhereNotNull: sinon.stub() };
+    group.whereNotNull.returns(group);
+    group.orWhereNotNull.returns(group);
+    sentByAnyProvider(group);
+    sinon.assert.calledOnceWithExactly(group.whereNotNull, 'mailgun_message_id');
+    sinon.assert.calledOnceWithExactly(group.orWhereNotNull, 'helo_message_id');
     sinon.assert.calledOnceWithExactly(automationsQuery.first, 'id');
   });
 

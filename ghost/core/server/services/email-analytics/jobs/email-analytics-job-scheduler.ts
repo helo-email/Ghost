@@ -12,8 +12,13 @@ type CountableQuery = {
   where(column: string, operator: string, value: unknown): CountableQuery;
   count(): Promise<string | number>;
 };
+type NotNullGroup = {
+  whereNotNull(column: string): NotNullGroup;
+  orWhereNotNull(column: string): NotNullGroup;
+};
 type ExistingRecipientQuery = {
   where(column: string, operator: string, value: unknown): ExistingRecipientQuery;
+  where(group: (builder: NotNullGroup) => void): ExistingRecipientQuery;
   whereNotNull(column: string): ExistingRecipientQuery;
   first(column: string): Promise<unknown>;
 };
@@ -103,7 +108,10 @@ export class EmailAnalyticsJobScheduler {
         Boolean(
           await this.#models.AutomatedEmailRecipient.query()
             .where('created_at', '>', thirtyDaysAgo())
-            .whereNotNull('mailgun_message_id')
+            // A recipient any provider sent to has that provider's message id
+            .where((builder) => {
+              builder.whereNotNull('mailgun_message_id').orWhereNotNull('helo_message_id');
+            })
             .first('id'),
         ),
     );

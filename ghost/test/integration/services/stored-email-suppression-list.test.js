@@ -96,7 +96,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const {
@@ -142,7 +142,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const {
@@ -188,7 +188,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const {
@@ -234,7 +234,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const {
@@ -287,7 +287,7 @@ describe('StoredEmailSuppressionList', function () {
       },
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const {
@@ -339,7 +339,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const memberAfter = await models.Member.findOne({ id: memberId }, { require: true });
@@ -376,7 +376,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const memberAfter = await models.Member.findOne({ id: member.id }, { require: true });
@@ -408,7 +408,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const memberAfter = await models.Member.findOne({ id: member.id }, { require: true });
@@ -440,7 +440,7 @@ describe('StoredEmailSuppressionList', function () {
       }),
     ];
 
-    await emailAnalytics.getNewsletters().fetchLatestOpenedEvents();
+    await emailAnalytics.getNewsletters().active.fetchLatestOpenedEvents();
     await DomainEvents.allSettled();
 
     const memberAfter = await models.Member.findOne({ id: member.id }, { require: true });

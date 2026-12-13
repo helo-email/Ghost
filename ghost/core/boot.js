@@ -488,7 +488,8 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
       config,
       db,
       domainEvents,
-      emailProvider: emailProvider.service,
+      // Until Helo is wired in, Mailgun is the only provider analytics read from
+      emailProviders: { active: emailProvider.service, others: [] },
       emailSuppressionList,
       ghostServer,
       giftDeliveryService,

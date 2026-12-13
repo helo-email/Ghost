@@ -4,6 +4,7 @@ import logging from '@tryghost/logging';
 import ObjectID from 'bson-objectid';
 import type { Knex } from 'knex';
 import type { JsonObject } from 'type-fest';
+import type { EmailProviderName } from '../../../lib/email-providers/provider';
 
 const debug = debugFactory('services:email-analytics');
 
@@ -11,10 +12,66 @@ const MIN_EMAIL_COUNT_FOR_OPEN_RATE = 5;
 
 type EmailAnalyticsJobName = string;
 type EmailAnalyticsEvent = 'delivered' | 'opened' | 'failed';
+/**
+ * Which of a table's rows one provider sent. A row from before Ghost recorded the provider
+ * was sent by Mailgun, the only provider Ghost had
+ */
+export type ProviderScope =
+  | {
+      /** The table's own provider column */
+      kind: 'provider-column';
+      provider: EmailProviderName;
+      column: string;
+    }
+  | {
+      /** The provider of the row's batch, `email_batches.email_provider` */
+      kind: 'batch-provider';
+      provider: EmailProviderName;
+      batchIdColumn: string;
+    }
+  | {
+      /** A column only the provider's sends fill, such as its message id */
+      kind: 'provider-message-id';
+      column: string;
+    };
+
 type CursorSeed = {
   tableName: string;
   eventColumns: Partial<Record<EmailAnalyticsEvent, string>>;
+  /** Seeds the cursor from these rows only, so one provider's events can't move another's */
+  providerScope?: ProviderScope;
 };
+
+/** Where a stream records its sends, to tell whether a provider sent any lately */
+export type ProviderSends = {
+  tableName: string;
+  sentAtColumn: string;
+  providerScope: ProviderScope;
+};
+
+/** Narrows a query on `tableName` to the rows the scope's provider sent */
+function withinProviderScope(
+  query: Knex.QueryBuilder,
+  tableName: string,
+  scope: ProviderScope,
+): Knex.QueryBuilder {
+  if (scope.kind === 'provider-message-id') {
+    return query.whereNotNull(`${tableName}.${scope.column}`);
+  }
+
+  if (scope.kind === 'batch-provider') {
+    query.join('email_batches', 'email_batches.id', `${tableName}.${scope.batchIdColumn}`);
+  }
+  const providerColumn =
+    scope.kind === 'batch-provider'
+      ? 'email_batches.email_provider'
+      : `${tableName}.${scope.column}`;
+  return scope.provider === 'mailgun'
+    ? query.where((builder) => {
+        builder.where(providerColumn, 'mailgun').orWhereNull(providerColumn);
+      })
+    : query.where(providerColumn, scope.provider);
+}
 
 type JobMetadata = {
   begin: null | string;
@@ -107,9 +164,13 @@ export class Queries {
         if (!columnName) {
           continue;
         }
-        const row = await knex(cursorSeed.tableName)
-          .select(knex.raw('MAX(??) as maxTimestamp', [columnName]))
-          .first();
+        const query = knex(cursorSeed.tableName).select(
+          knex.raw('MAX(??) as maxTimestamp', [`${cursorSeed.tableName}.${columnName}`]),
+        );
+        if (cursorSeed.providerScope) {
+          withinProviderScope(query, cursorSeed.tableName, cursorSeed.providerScope);
+        }
+        const row = await query.first();
         timestamps.push(row.maxTimestamp);
       }
 
@@ -128,6 +189,18 @@ export class Queries {
     debug(`getLastEventTimestamp: finished in ${Date.now() - startDate.getTime()}ms`);
 
     return lastSeenEventTimestamp;
+  }
+
+  /**
+   * Whether the provider sent anything in the stream since this time, so that events for it may
+   * still arrive
+   */
+  async hasProviderSendsSince(sends: ProviderSends, since: Date): Promise<boolean> {
+    const query = this.#knex(sends.tableName)
+      .where(`${sends.tableName}.${sends.sentAtColumn}`, '>', since)
+      .first(`${sends.tableName}.id`);
+    withinProviderScope(query, sends.tableName, sends.providerScope);
+    return Boolean(await query);
   }
 
   /**

@@ -10,7 +10,11 @@ import {
 import type { BatchEventProcessor } from './batch-event-processor';
 import type { Queries } from './lib/queries';
 import type { ProviderEmailEventType } from '../../lib/email-providers/events';
-import type { EmailProvider, EmailStream } from '../../lib/email-providers/provider';
+import type {
+  EmailProvider,
+  EmailProviderName,
+  EmailStream,
+} from '../../lib/email-providers/provider';
 
 /** What a fetch asks the provider for when the job names no event types */
 const ALL_EVENT_TYPES: ReadonlyArray<ProviderEmailEventType> = [
@@ -27,7 +31,7 @@ export type EmailAnalyticsServiceWrapperOptions = Readonly<{
   jobType: string;
   queries: Queries;
   /** Reads the pipeline's events back, and says how long they can take to appear */
-  emailProvider: Pick<EmailProvider, 'events' | 'capabilities'>;
+  emailProvider: Pick<EmailProvider, 'name' | 'events' | 'capabilities'>;
   /** The pipeline's emails, which the provider filters its events by */
   stream: EmailStream;
   jobNames: JobNames;
@@ -38,6 +42,7 @@ export type EmailAnalyticsServiceWrapperOptions = Readonly<{
 
 export class EmailAnalyticsServiceWrapper {
   #logName: string;
+  readonly #provider: EmailProviderName;
   readonly #jobType: string;
   readonly #completionEvent: string;
   readonly #config: Pick<ConfigInstance, 'get'>;
@@ -48,12 +53,16 @@ export class EmailAnalyticsServiceWrapper {
   #fetchOpenedEvents = true;
   #shutdown = new AbortController();
 
+  /** Mailgun's keeps the prefix it had before there was a second provider, which log queries match */
   get #logPrefix(): string {
-    return `[EmailAnalytics:${this.#logName}]`;
+    return this.#provider === 'mailgun'
+      ? `[EmailAnalytics:${this.#logName}]`
+      : `[EmailAnalytics:${this.#logName}:${this.#provider}]`;
   }
 
   constructor(options: EmailAnalyticsServiceWrapperOptions) {
     this.#logName = options.logName;
+    this.#provider = options.emailProvider.name;
     this.#jobType = options.jobType;
     this.#completionEvent = `${options.jobType.replaceAll('-', '_')}.completed`;
 
@@ -187,6 +196,7 @@ export class EmailAnalyticsServiceWrapper {
         system: {
           event: 'job.completed',
           job_type: this.#jobType,
+          provider: this.#provider,
           task: jobType,
           event_count: eventCount,
           ...storedEventCounts,
@@ -210,6 +220,7 @@ export class EmailAnalyticsServiceWrapper {
 
         this.#metrics.metric(metricName, {
           value: throughput,
+          provider: this.#provider,
           events: eventCount,
           duration: totalDurationMs,
         });
@@ -286,14 +297,16 @@ export class EmailAnalyticsServiceWrapper {
       } catch (e) {
         logging.error(
           e,
-          `[Background Job] ${this.#jobType} failed while restoring scheduled events after ${Date.now() - startedAt}ms`,
+          `[Background Job] ${this.#jobType} failed while restoring scheduled events after ${Date.now() - startedAt}ms | ${this.#logPrefix}`,
         );
         throw e;
       }
     }
 
     if (this.#fetching) {
-      logging.info(`[Background Job] ${this.#jobType} skipped because a fetch is already running`);
+      logging.info(
+        `[Background Job] ${this.#jobType} skipped because a fetch is already running | ${this.#logPrefix}`,
+      );
       return;
     }
     // Kept for the whole run so a re-arm can't revive a run that is stopping
@@ -348,6 +361,7 @@ export class EmailAnalyticsServiceWrapper {
         {
           system: {
             event: this.#completionEvent,
+            provider: this.#provider,
             event_count: c1 + c2 + c3 + c4,
             duration_ms: Date.now() - startedAt,
           },
@@ -357,7 +371,7 @@ export class EmailAnalyticsServiceWrapper {
     } catch (e) {
       logging.error(
         e,
-        `[Background Job] ${this.#jobType} failed after ${Date.now() - startedAt}ms`,
+        `[Background Job] ${this.#jobType} failed after ${Date.now() - startedAt}ms | ${this.#logPrefix}`,
       );
 
       // Log again only the error, otherwise we lose the stack trace
@@ -372,7 +386,9 @@ export class EmailAnalyticsServiceWrapper {
   // lets its shutdown drain cover the continuation.
   _restartFetch(reason: string): Promise<void> {
     this.#fetching = false;
-    logging.info(`[Background Job] ${this.#jobType} continuing due to ${reason}`);
+    logging.info(
+      `[Background Job] ${this.#jobType} continuing due to ${reason} | ${this.#logPrefix}`,
+    );
     return this.startFetch();
   }
 }

@@ -43,13 +43,32 @@ const createDatabase = async (): Promise<Knex> => {
     table.integer('email_open_rate');
   });
 
+  await database.schema.createTable('email_batches', (table) => {
+    table.text('id').primary();
+    table.text('email_provider');
+  });
+
   await database.schema.createTable('email_recipients', (table) => {
     table.text('id').primary();
     table.text('email_id').references('id').inTable('emails');
+    table.text('batch_id').references('id').inTable('email_batches');
     table.text('member_id').references('id').inTable('members');
     table.datetime('delivered_at');
     table.datetime('opened_at');
     table.datetime('failed_at');
+  });
+
+  await database.schema.createTable('automated_email_recipients', (table) => {
+    table.text('id').primary();
+    table.text('mailgun_message_id');
+    table.text('helo_message_id');
+    table.datetime('delivered_at');
+  });
+
+  await database.schema.createTable('gift_deliveries', (table) => {
+    table.text('id').primary();
+    table.text('email_provider');
+    table.datetime('outcome_at');
   });
 
   return database;
@@ -89,6 +108,7 @@ describe('Email analytics queries', function () {
     await knex('email_recipients').insert({
       id: ObjectId().toHexString(),
       email_id: null,
+      batch_id: null,
       member_id: null,
       delivered_at: null,
       opened_at: null,
@@ -167,6 +187,87 @@ describe('Email analytics queries', function () {
       );
 
       assert.equal(result?.toISOString(), '2026-08-11T10:00:00.000Z');
+    });
+
+    describe('scoped to one provider', function () {
+      const latestDelivery = async (
+        provider: 'mailgun' | 'helo',
+        seed: Omit<Parameters<Queries['getLastEventTimestamp']>[2], 'providerScope'>,
+        providerScope: NonNullable<
+          Parameters<Queries['getLastEventTimestamp']>[2]['providerScope']
+        >,
+      ) => {
+        const timestamp = await queries.getLastEventTimestamp(
+          `email-analytics-${provider}-latest-others`,
+          ['delivered'],
+          { ...seed, providerScope },
+        );
+        return timestamp?.toISOString();
+      };
+
+      it("seeds from the recipients of the provider's batches, counting unrecorded ones as Mailgun's", async function () {
+        await knex('email_batches').insert([
+          { id: 'unrecorded', email_provider: null },
+          { id: 'mailgun', email_provider: 'mailgun' },
+          { id: 'helo', email_provider: 'helo' },
+        ]);
+        await insertRecipient({ batch_id: 'unrecorded', delivered_at: '2026-08-11T12:00:00.000Z' });
+        await insertRecipient({ batch_id: 'mailgun', delivered_at: '2026-08-11T10:00:00.000Z' });
+        await insertRecipient({ batch_id: 'helo', delivered_at: '2026-08-11T11:00:00.000Z' });
+
+        const scope = (provider: 'mailgun' | 'helo') =>
+          ({ kind: 'batch-provider', provider, batchIdColumn: 'batch_id' }) as const;
+        assert.equal(
+          await latestDelivery('mailgun', cursorSeed, scope('mailgun')),
+          '2026-08-11T12:00:00.000Z',
+        );
+        assert.equal(
+          await latestDelivery('helo', cursorSeed, scope('helo')),
+          '2026-08-11T11:00:00.000Z',
+        );
+      });
+
+      it("seeds from the rows holding the provider's message id", async function () {
+        await knex('automated_email_recipients').insert([
+          { id: 'a', mailgun_message_id: 'm1', delivered_at: '2026-08-11T10:00:00.000Z' },
+          { id: 'b', helo_message_id: 'h1', delivered_at: '2026-08-11T11:00:00.000Z' },
+        ]);
+        const seed = {
+          tableName: 'automated_email_recipients',
+          eventColumns: { delivered: 'delivered_at' },
+        };
+
+        assert.equal(
+          await latestDelivery('mailgun', seed, {
+            kind: 'provider-message-id',
+            column: 'mailgun_message_id',
+          }),
+          '2026-08-11T10:00:00.000Z',
+        );
+        assert.equal(
+          await latestDelivery('helo', seed, {
+            kind: 'provider-message-id',
+            column: 'helo_message_id',
+          }),
+          '2026-08-11T11:00:00.000Z',
+        );
+      });
+
+      it("seeds from the rows naming the provider, counting unrecorded ones as Mailgun's", async function () {
+        await knex('gift_deliveries').insert([
+          { id: 'a', email_provider: null, outcome_at: '2026-08-11T09:00:00.000Z' },
+          { id: 'b', email_provider: 'mailgun', outcome_at: '2026-08-11T08:00:00.000Z' },
+        ]);
+        const seed = { tableName: 'gift_deliveries', eventColumns: { delivered: 'outcome_at' } };
+        const scope = (provider: 'mailgun' | 'helo') =>
+          ({ kind: 'provider-column', provider, column: 'email_provider' }) as const;
+
+        assert.equal(
+          await latestDelivery('mailgun', seed, scope('mailgun')),
+          '2026-08-11T09:00:00.000Z',
+        );
+        assert.equal(await latestDelivery('helo', seed, scope('helo')), undefined);
+      });
     });
 
     it('returns null and creates cursor job when no events exist', async function () {

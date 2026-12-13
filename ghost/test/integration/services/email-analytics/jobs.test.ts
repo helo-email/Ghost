@@ -67,9 +67,9 @@ describe('email analytics JobsService delivery', function () {
       }
     }
     for (const wrapper of [
-      emailAnalytics.getNewsletters(),
-      emailAnalytics.getAutomations(),
-      emailAnalytics.getGifts(),
+      emailAnalytics.getNewsletters().active,
+      emailAnalytics.getAutomations().active,
+      emailAnalytics.getGifts().active,
     ]) {
       for (const data of Object.values(wrapper.service.getStatus()) as Array<{
         lastEventTimestamp?: Date;
@@ -336,7 +336,7 @@ describe('email analytics JobsService delivery', function () {
       const saveFailure = sinon.stub(NewsletterEmailEventStorage.prototype, 'saveFailure');
       saveFailure.callThrough();
       saveFailure.onFirstCall().rejects(new Error('failure not saved'));
-      const newsletters = emailAnalytics.getNewsletters();
+      const newsletters = emailAnalytics.getNewsletters().active;
 
       await assert.rejects(newsletters.fetchMissing(), /failure not saved/);
       await newsletters.fetchMissing();
@@ -352,7 +352,7 @@ describe('email analytics JobsService delivery', function () {
 
     it('updates the email open count for opens recovered by the missing sweep', async function () {
       await prepareOpenedRecipients();
-      await emailAnalytics.getNewsletters().fetchMissing();
+      await emailAnalytics.getNewsletters().active.fetchMissing();
 
       const [{ count }] = await knex('email_recipients')
         .count('id as count')

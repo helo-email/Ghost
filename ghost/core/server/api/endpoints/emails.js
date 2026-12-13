@@ -132,7 +132,7 @@ const controller = {
       method: 'browse',
     },
     async query() {
-      return emailAnalytics.getNewsletters().service.getStatus();
+      return emailAnalytics.getNewsletters().active.service.getStatus();
     },
   },
 
@@ -159,7 +159,7 @@ const controller = {
             ),
           );
 
-      return emailAnalytics.getNewsletters().service.schedule({ begin, end });
+      return emailAnalytics.getNewsletters().schedule({ begin, end });
     },
   },
 
@@ -171,7 +171,7 @@ const controller = {
       method: 'browse',
     },
     async query() {
-      return emailAnalytics.getNewsletters().service.cancelScheduled();
+      return emailAnalytics.getNewsletters().cancelScheduled();
     },
   },
 };
