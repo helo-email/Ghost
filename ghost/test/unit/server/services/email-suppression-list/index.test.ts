@@ -27,7 +27,7 @@ describe('Email suppression list service root', function () {
 
     assert.ok(root instanceof StoredEmailSuppressionList);
     assert.equal(root.Suppression, models.Suppression);
-    assert.equal(root.getSuppressionGateway(), emailProvider.service.suppressions);
+    assert.equal(root.getEmailProvider(), emailProvider.service);
     // Retained across requires: consumers capture this one object.
     assert.equal(require(ROOT_PATH), root);
   });
@@ -89,7 +89,7 @@ describe('Email suppression list service root', function () {
       );
       sinon.assert.calledOnceWithExactly(findOne, { email: 'a@example.com' });
 
-      assert.equal(await root.removeEmail('a@example.com'), true);
+      assert.equal(await root.removeEmail('a@example.com'), 'removed');
       assert.deepEqual(
         remove.getCalls().map(({ args }) => args),
         [

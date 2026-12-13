@@ -10,6 +10,7 @@ import {
   type Refusal,
 } from '../members-metafields';
 import { parseRequest } from '../../lib/parse-request';
+import { suppressionKeptError } from '../email-suppression-list/removal-errors';
 import type { TierRequirement, TierRequirements } from '../tiers/requirements';
 import type { TierChangeAttempt } from './tracking';
 
@@ -68,7 +69,7 @@ interface MemberRepository {
 }
 
 interface EmailSuppressionList {
-  removeEmail(email: string): Promise<unknown>;
+  removeEmail(email: string): Promise<'removed' | 'not-permitted' | 'failed'>;
 }
 
 type MetafieldValues = Pick<MemberMetafieldValues, 'unwrapWire' | 'planWrite'>;
@@ -222,7 +223,10 @@ export class MemberAccountService {
    * from a site again means both.
    */
   async allowEmail(memberId: string, email: string): Promise<void> {
-    await this.#emailSuppressionList.removeEmail(email);
+    // Only a kept suppression stops it: the provider would still drop the member's mail
+    if ((await this.#emailSuppressionList.removeEmail(email)) === 'not-permitted') {
+      throw suppressionKeptError();
+    }
     await this.#members.update({ email_disabled: false }, { id: memberId });
   }
 }

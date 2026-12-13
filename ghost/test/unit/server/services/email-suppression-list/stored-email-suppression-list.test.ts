@@ -13,6 +13,7 @@ const models = require('../../../../../core/server/models');
 const MailgunClient = require('../../../../../core/server/lib/mailgun/mailgun-client');
 const {
   createMailgunSuppressionGateway,
+  MAILGUN_REMOVABLE_SUPPRESSIONS,
 } = require('../../../../../core/server/lib/email-providers/mailgun/mailgun-suppression-gateway');
 const StoredEmailSuppressionList = require('../../../../../core/server/services/email-suppression-list/stored-email-suppression-list');
 // Required, not imported, so the test shares the event classes the service requires.
@@ -46,6 +47,16 @@ function createGateway() {
   return { remove: sinon.stub().resolves('removed') };
 }
 
+const EVERY_REASON = new Set(['bounce', 'complaint', 'unsubscribe']);
+
+/** A provider with this suppression gateway, which can remove these reasons */
+function providerWith(
+  suppressions: unknown,
+  removableSuppressions: ReadonlySet<string> = EVERY_REASON,
+) {
+  return { capabilities: { removableSuppressions }, suppressions };
+}
+
 /** The reason each removal asked the gateway for, in order */
 function removedReasons(gateway: ReturnType<typeof createGateway>) {
   return gateway.remove.getCalls().map(({ args: [email, reason] }) => `${email} ${reason}`);
@@ -69,7 +80,7 @@ describe('StoredEmailSuppressionList', function () {
     loggedInfo = sandbox.stub(logging, 'info');
     list = new StoredEmailSuppressionList({
       Suppression,
-      getSuppressionGateway: () => gateway,
+      getEmailProvider: () => providerWith(gateway),
     });
   });
 
@@ -216,7 +227,7 @@ describe('StoredEmailSuppressionList', function () {
 
   describe('removeEmail', function () {
     it('removes the bounce, complaint and unsubscribe in order, then deletes the local row', async function () {
-      assert.equal(await list.removeEmail('a@example.com'), true);
+      assert.equal(await list.removeEmail('a@example.com'), 'removed');
 
       assert.deepEqual(removedReasons(gateway), [
         'a@example.com bounce',
@@ -239,15 +250,15 @@ describe('StoredEmailSuppressionList', function () {
       assert.deepEqual(removedReasons(gateway), ['a@example.com bounce']);
 
       bounce.resolve('removed');
-      assert.equal(await removal, true);
+      assert.equal(await removal, 'removed');
       assert.equal(gateway.remove.callCount, 3);
     });
 
-    it('stops at the first throwing provider removal, keeps the local row and returns false', async function () {
+    it('stops at the first throwing provider removal, keeps the local row and reports it failed', async function () {
       const failure = new Error('complaint removal failed');
       gateway.remove.withArgs('a@example.com', 'complaint').rejects(failure);
 
-      assert.equal(await list.removeEmail('a@example.com'), false);
+      assert.equal(await list.removeEmail('a@example.com'), 'failed');
 
       assert.deepEqual(removedReasons(gateway), [
         'a@example.com bounce',
@@ -257,37 +268,62 @@ describe('StoredEmailSuppressionList', function () {
       sinon.assert.calledOnceWithExactly(loggedError, failure);
     });
 
-    it('logs and returns false, keeping the local row, while the email provider isn’t ready', async function () {
+    it('logs and reports it failed, keeping the local row, while the email provider isn’t ready', async function () {
       const notReady = new Error('Email provider is not initialized');
       list = new StoredEmailSuppressionList({
         Suppression,
-        getSuppressionGateway: () => {
+        getEmailProvider: () => {
           throw notReady;
         },
       });
 
-      assert.equal(await list.removeEmail('a@example.com'), false);
+      assert.equal(await list.removeEmail('a@example.com'), 'failed');
 
       sinon.assert.notCalled(Suppression.destroy);
       sinon.assert.calledOnceWithExactly(loggedError, notReady);
     });
 
-    it('ignores failed provider results, deletes the local row and returns true', async function () {
-      // Pinned defect: a provider reports an unconfigured, failed or refused removal
-      // as its result, which removeEmail does not check.
+    it('ignores failed provider results, deletes the local row and reports it removed', async function () {
+      // Pinned defect: a provider reports an unconfigured or failed removal as its
+      // result, which removeEmail does not check. Mailgun fails one for an address
+      // it doesn't hold.
       gateway.remove.resolves('failed');
-      gateway.remove.withArgs('a@example.com', 'complaint').resolves('not-permitted');
 
-      assert.equal(await list.removeEmail('a@example.com'), true);
+      assert.equal(await list.removeEmail('a@example.com'), 'removed');
 
       sinon.assert.calledOnce(Suppression.destroy);
     });
 
-    it('logs a local deletion failure and returns false after the provider removals', async function () {
+    it('keeps the local row while the provider keeps the address suppressed', async function () {
+      gateway.remove.withArgs('a@example.com', 'bounce').resolves('not-permitted');
+
+      assert.equal(await list.removeEmail('a@example.com'), 'not-permitted');
+
+      // It still removes what it can
+      assert.equal(gateway.remove.callCount, 3);
+      sinon.assert.notCalled(Suppression.destroy);
+    });
+
+    it('asks the provider to remove only the reasons it can', async function () {
+      list = new StoredEmailSuppressionList({
+        Suppression,
+        getEmailProvider: () => providerWith(gateway, new Set(['bounce', 'unsubscribe'])),
+      });
+
+      assert.equal(await list.removeEmail('a@example.com'), 'removed');
+
+      assert.deepEqual(removedReasons(gateway), [
+        'a@example.com bounce',
+        'a@example.com unsubscribe',
+      ]);
+      sinon.assert.calledOnce(Suppression.destroy);
+    });
+
+    it('logs a local deletion failure and reports it failed after the provider removals', async function () {
       const failure = new Error('delete failed');
       Suppression.destroy.rejects(failure);
 
-      assert.equal(await list.removeEmail('a@example.com'), false);
+      assert.equal(await list.removeEmail('a@example.com'), 'failed');
 
       assert.equal(gateway.remove.callCount, 3);
       sinon.assert.calledOnceWithExactly(loggedError, failure);
@@ -329,7 +365,7 @@ describe('StoredEmailSuppressionList', function () {
       const mailgunGateway = createMailgunSuppressionGateway({ mailgunClient: client });
       return new StoredEmailSuppressionList({
         Suppression,
-        getSuppressionGateway: () => mailgunGateway,
+        getEmailProvider: () => providerWith(mailgunGateway, MAILGUN_REMOVABLE_SUPPRESSIONS),
       });
     }
 
@@ -355,7 +391,7 @@ describe('StoredEmailSuppressionList', function () {
           return { message: 'deleted' };
         });
 
-      assert.equal(await createListWithClient().removeEmail('a+b@example.com'), true);
+      assert.equal(await createListWithClient().removeEmail('a+b@example.com'), 'removed');
 
       assert.deepEqual(paths, [
         `/v3/${DOMAIN}/bounces/a%2Bb%40example.com`,
@@ -366,10 +402,10 @@ describe('StoredEmailSuppressionList', function () {
     });
 
     it('reports success and deletes the local row when the provider is unconfigured', async function () {
-      // Pinned defect: no provider request is made, but removeEmail returns true.
+      // Pinned defect: no provider request is made, but removeEmail reports it removed.
       bulkEmail = undefined;
 
-      assert.equal(await createListWithClient().removeEmail('a@example.com'), true);
+      assert.equal(await createListWithClient().removeEmail('a@example.com'), 'removed');
 
       assert.equal(nock.pendingMocks().length, 0);
       sinon.assert.calledOnce(Suppression.destroy);
@@ -377,13 +413,13 @@ describe('StoredEmailSuppressionList', function () {
 
     it('reports success and deletes the local row when provider deletions fail', async function () {
       // Pinned defect: the client logs each failed deletion and resolves false,
-      // and removeEmail still returns true.
+      // and removeEmail still reports it removed.
       const scope = nock('https://api.mailgun.net')
         .delete(/.*/)
         .times(3)
         .reply(500, { message: 'provider failed' });
 
-      assert.equal(await createListWithClient().removeEmail('a@example.com'), true);
+      assert.equal(await createListWithClient().removeEmail('a@example.com'), 'removed');
 
       assert.ok(scope.isDone());
       assert.equal(loggedError.callCount, 3);

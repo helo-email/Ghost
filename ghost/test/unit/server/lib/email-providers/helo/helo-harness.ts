@@ -9,6 +9,7 @@ import {
 } from '../../../../../../core/server/lib/email-providers/helo/helo-api';
 import { createHeloEventSource } from '../../../../../../core/server/lib/email-providers/helo/helo-event-source';
 import { createHeloSender } from '../../../../../../core/server/lib/email-providers/helo/helo-sender';
+import { createHeloSuppressionGateway } from '../../../../../../core/server/lib/email-providers/helo/helo-suppression-gateway';
 import type {
   EmailProvider,
   EmailStream,
@@ -45,6 +46,8 @@ type SingleMessage = {
   headers?: Record<string, string>;
 };
 type Reply = nock.ReplyFnResult;
+type MailType = 'broadcast' | 'transactional';
+export type HeloSuppressionReason = 'bounce' | 'complaint' | 'unsubscribe' | 'manual';
 
 /** An event as Helo's activity API returns it */
 export type HeloActivityEvent = ActivityEvent;
@@ -67,9 +70,23 @@ export type HeloHarnessOptions = {
   tag?: string;
 };
 
+/** A request to Helo's suppressions API */
+export type SuppressionRequest = {
+  readonly method: 'GET' | 'POST';
+  readonly mailType: string | null;
+  readonly email: string | null;
+};
+
 export type HeloHarness = ProviderHarness & {
-  /** Makes Helo treat the address as suppressed */
-  suppress(email: string): void;
+  /**
+   * Makes Helo suppress the address for this reason, a bounce unless set. An unsubscribe holds only
+   * broadcasts, anything else both mail types
+   */
+  suppress(email: string, reason?: HeloSuppressionReason): void;
+  /** The reason Helo holds the address for, under this mail type, if any */
+  suppression(email: string, mailType: MailType): HeloSuppressionReason | null;
+  /** Every request to the suppressions API, in order */
+  suppressionRequests(): ReadonlyArray<SuppressionRequest>;
   /** Every error the Helo API client logged */
   loggedErrors(): ReadonlyArray<unknown>;
   /** The channel's unsubscribe mode, `delegated` unless set */
@@ -120,6 +137,7 @@ export function createHeloHarness({
     recipientVerificationError,
   });
   const events = createHeloEventSource({ api });
+  const suppressionGateway = createHeloSuppressionGateway({ api });
 
   const deliveries: Delivery[] = [];
   const requests: SendRequest[] = [];
@@ -128,7 +146,13 @@ export function createHeloHarness({
   let channelFailure: number | null = null;
   let channelReads = 0;
   let sendFailure: { failure: EmailProviderFailure; after: number } | null = null;
-  const suppressed = new Set<string>();
+  /** Helo holds one suppression per mail type and address */
+  const suppressions = new Map<string, HeloSuppressionReason>();
+  const suppressionKey = (mailType: MailType, email: string) => `${mailType} ${email}`;
+  const isSuppressed = (mailType: MailType, email: string) =>
+    suppressions.has(suppressionKey(mailType, email));
+  const suppressionRequests: SuppressionRequest[] = [];
+  let failSuppressionRequest = false;
   const published: HeloActivityEvent[] = [];
   const eventRequests: URLSearchParams[] = [];
 
@@ -222,7 +246,7 @@ export function createHeloHarness({
       }
     }
     // A broadcast drops suppressed recipients and sends to the rest
-    for (const message of messages.filter(({ to }) => !suppressed.has(to[0].email))) {
+    for (const message of messages.filter(({ to }) => !isSuppressed('broadcast', to[0].email))) {
       const { subject = '', html = '', text = '' } = template;
       deliveries.push(
         deliver(body, message.to[0], message.headers ?? {}, {
@@ -242,7 +266,8 @@ export function createHeloHarness({
       return problem(400, 'invalid_json');
     }
     const error =
-      checkMarketingMessage(message.to, message.headers ?? {}) ?? checkSuppressed(message.to);
+      checkMarketingMessage(message.to, message.headers ?? {}) ??
+      checkSuppressed('broadcast', message.to);
     if (error) {
       return error;
     }
@@ -258,7 +283,7 @@ export function createHeloHarness({
 
   sendEndpoint('/send/transactional', (body) => {
     const message = body as SingleMessage;
-    const error = checkSuppressed(message.to);
+    const error = checkSuppressed('transactional', message.to);
     if (error) {
       return error;
     }
@@ -284,9 +309,69 @@ export function createHeloHarness({
     return null;
   }
 
+  /**
+   * `GET /suppressions` and `POST /suppressions/remove`, as helo-suppressions answers them. Removal
+   * takes whatever suppression the mail type holds for the address, except a complaint or an
+   * unsubscribe, and answers `success: false` with a message for those and for an address it
+   * doesn't hold.
+   */
+  scope
+    .get('/suppressions')
+    .query(true)
+    .reply((uri) => {
+      const query = new URL(uri, HELO_API).searchParams;
+      const mailType = query.get('mailType') as MailType | null;
+      const email = query.get('email');
+      suppressionRequests.push({ method: 'GET', mailType, email });
+      if (failSuppressionRequest) {
+        failSuppressionRequest = false;
+        return problem(503);
+      }
+      if (query.get('channelId') !== HELO_CHANNEL_ID || !mailType) {
+        return problem(400, 'validation_failed');
+      }
+      const results = [...suppressions]
+        .map(([key, reason]) => ({ key: key.split(' '), reason }))
+        .filter(({ key }) => key[0] === mailType && (!email || key[1] === email))
+        .map(({ key, reason }) => ({ email: key[1], reason, createdAt: new Date().toISOString() }));
+      return [200, { totalCount: results.length, results }];
+    });
+
+  scope.post('/suppressions/remove').reply((_uri, requestBody) => {
+    const { channelId, mailType, emails } = requestBody as {
+      channelId?: string;
+      mailType: MailType;
+      emails: string[];
+    };
+    suppressionRequests.push({ method: 'POST', mailType, email: emails[0] ?? null });
+    if (failSuppressionRequest) {
+      failSuppressionRequest = false;
+      return problem(503);
+    }
+    if (channelId !== HELO_CHANNEL_ID) {
+      return problem(400, 'validation_failed');
+    }
+    const results = emails.map((email) => {
+      const reason = suppressions.get(suppressionKey(mailType, email));
+      if (!reason) {
+        return { email, success: false, message: 'Recipient is not suppressed' };
+      }
+      if (reason === 'complaint' || reason === 'unsubscribe') {
+        return {
+          email,
+          success: false,
+          message: `Suppressions due to ${reason === 'complaint' ? 'spam complaints' : 'unsubscribes'} cannot be removed`,
+        };
+      }
+      suppressions.delete(suppressionKey(mailType, email));
+      return { email, success: true };
+    });
+    return [200, { results }];
+  });
+
   /** Helo refuses a message whose recipients are all suppressed */
-  function checkSuppressed(to: MailAddress[]): Reply | null {
-    return to.every(({ email }) => suppressed.has(email))
+  function checkSuppressed(mailType: MailType, to: MailAddress[]): Reply | null {
+    return to.every(({ email }) => isSuppressed(mailType, email))
       ? problem(422, 'recipients_suppressed')
       : null;
   }
@@ -305,11 +390,16 @@ export function createHeloHarness({
   }
 
   return {
-    // The Helo tests skip the contract tests for suppressions, which aren't built yet
-    provider: { ...sender, events } as unknown as EmailProvider,
-    suppress: (email) => {
-      suppressed.add(email);
+    provider: { ...sender, events, suppressions: suppressionGateway } satisfies EmailProvider,
+    suppress: (email, reason = 'bounce') => {
+      const mailTypes: MailType[] =
+        reason === 'unsubscribe' ? ['broadcast'] : ['broadcast', 'transactional'];
+      for (const mailType of mailTypes) {
+        suppressions.set(suppressionKey(mailType, email), reason);
+      }
     },
+    suppression: (email, mailType) => suppressions.get(suppressionKey(mailType, email)) ?? null,
+    suppressionRequests: () => suppressionRequests,
     loggedErrors: () => loggedErrors,
     deliveries: () => deliveries,
     sendRequests: () => requests,
@@ -324,7 +414,7 @@ export function createHeloHarness({
       sendFailure = { failure, after };
     },
     failNextSuppressionRequest: () => {
-      throw new Error('Helo suppressions are not built yet');
+      failSuppressionRequest = true;
     },
     publishEvents: (providerEvents) => {
       published.push(...providerEvents.map(toHeloEvent));

@@ -21,17 +21,10 @@ import {
 } from '../../../../../utils/email-provider-contract/fixtures';
 import { HELO_CHANNEL_ID, createHeloHarness, type HeloHarness } from './helo-harness';
 
-/** The parts of a provider the Helo sender doesn't have yet, whose contract tests are skipped */
-const NOT_BUILT = ['suppressions'];
-
 const SEND_OPTIONS = { openTrackingEnabled: false, clickTrackingEnabled: false };
 
 describe('Helo sender', function () {
-  runEmailProviderContractTests(createHeloHarness, {
-    describe: (name, fn) => (NOT_BUILT.includes(name) ? describe.skip : describe)(name, fn),
-    it: (name, fn) =>
-      (NOT_BUILT.some((part) => name.startsWith(`${part} `)) ? it.skip : it)(name, fn),
-  });
+  runEmailProviderContractTests(createHeloHarness, { describe, it });
 
   let harness: HeloHarness | null = null;
 

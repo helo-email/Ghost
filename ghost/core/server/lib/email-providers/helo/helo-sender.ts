@@ -12,6 +12,7 @@ import {
 import {
   HELO_HELP_URL,
   HELO_STREAM_TAGS,
+  heloChannelId,
   heloNotConfiguredError,
   heloProviderError,
   heloTags,
@@ -19,6 +20,7 @@ import {
   type HeloConfig,
   type MailAddress,
 } from './helo-api';
+import { HELO_REMOVABLE_SUPPRESSIONS } from './helo-suppression-gateway';
 import { createTemplateData, toSimpleTemplate } from './helo-template';
 
 /**
@@ -109,7 +111,7 @@ export function createHeloSender({
     capabilities: {
       scheduledDelivery: false,
       fallbackDomain: false,
-      removableSuppressions: new Set(),
+      removableSuppressions: HELO_REMOVABLE_SUPPRESSIONS,
       eventConsistencyWindowMs: 30 * 60 * 1000,
     },
 
@@ -262,9 +264,8 @@ export function createHeloSender({
 /** The channel's unsubscribe mode, finding the channel when the API key is scoped to it */
 function readUnsubscribeMode(api: HeloApi): Promise<string | null> {
   return api
-    .request(null, async (helo, { channelId }) => {
-      const id = channelId ?? (await onlyChannelId(helo.channels.list({ limit: 2 })));
-      const channel = await helo.channels.retrieve(id);
+    .request(null, async (helo, config) => {
+      const channel = await helo.channels.retrieve(await heloChannelId(helo, config));
       return channel.unsubscribeMode ?? null;
     })
     .catch((err: unknown) => {
@@ -280,24 +281,6 @@ function readUnsubscribeMode(api: HeloApi): Promise<string | null> {
       }
       throw err;
     });
-}
-
-/** A channel-scoped API key lists only its own channel */
-async function onlyChannelId(listing: Promise<{ results: { id?: string }[] }>): Promise<string> {
-  const { results } = await listing;
-  const id = results.length === 1 ? results[0].id : undefined;
-  if (!id) {
-    throw new EmailProviderError({
-      provider: 'helo',
-      failure: 'permanent',
-      message:
-        'The Helo API key can use more than one channel. Set bulkEmail.helo.channelId to the one Ghost sends through',
-      statusCode: null,
-      providerCode: null,
-      help: HELO_HELP_URL,
-    });
-  }
-  return id;
 }
 
 function assertGhostUnsubscribes(unsubscribeMode: string | null) {

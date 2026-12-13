@@ -3263,7 +3263,7 @@ describe('Members API', function () {
 
     it('Returns 500 when suppression removal fails', async function () {
       const emailSuppressionList = require('../../../core/server/services/email-suppression-list');
-      const removeEmailStub = sinon.stub(emailSuppressionList, 'removeEmail').resolves(false);
+      const removeEmailStub = sinon.stub(emailSuppressionList, 'removeEmail').resolves('failed');
 
       const suppressedMember = await models.Member.add({
         email: 'suppression-fail-test@email.com',
@@ -3293,6 +3293,48 @@ describe('Members API', function () {
       } finally {
         removeEmailStub.restore();
         await models.Member.destroy({ id: suppressedMember.id });
+      }
+    });
+
+    it('Refuses while the email provider keeps the address suppressed', async function () {
+      const emailProvider = require('../../../core/server/services/email-provider').default;
+      const removeStub = sinon
+        .stub(emailProvider.service.suppressions, 'remove')
+        .resolves('not-permitted');
+
+      const suppressedMember = await models.Member.add({
+        email: 'suppression-kept-test@email.com',
+        name: 'Suppression Kept Test',
+        email_disabled: true,
+      });
+      const suppression = await models.Suppression.add({
+        email: 'suppression-kept-test@email.com',
+        reason: 'spam',
+      });
+
+      try {
+        await agent
+          .delete(`/members/${suppressedMember.id}/suppression`)
+          .expectStatus(422)
+          .matchBodySnapshot({
+            errors: [
+              {
+                id: anyUuid,
+              },
+            ],
+          })
+          .matchHeaderSnapshot({
+            'content-version': anyContentVersion,
+            etag: anyEtag,
+          });
+
+        await suppressedMember.refresh();
+        assert.equal(suppressedMember.get('email_disabled'), true);
+        assert.ok(await models.Suppression.findOne({ email: 'suppression-kept-test@email.com' }));
+      } finally {
+        removeStub.restore();
+        await models.Member.destroy({ id: suppressedMember.id });
+        await models.Suppression.destroy({ id: suppression.id });
       }
     });
   });

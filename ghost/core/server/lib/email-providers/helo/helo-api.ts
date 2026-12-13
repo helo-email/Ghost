@@ -159,6 +159,30 @@ export function heloNotConfiguredError(): EmailProviderError {
   });
 }
 
+/**
+ * The channel Ghost sends through: the configured one, or else the only one the API key can use,
+ * as a channel-scoped key lists only its own channel
+ */
+export async function heloChannelId(helo: HeloClient, config: HeloConfig): Promise<string> {
+  if (config.channelId) {
+    return config.channelId;
+  }
+  const { results } = await helo.channels.list({ limit: 2 });
+  const id = results.length === 1 ? results[0].id : undefined;
+  if (!id) {
+    throw new EmailProviderError({
+      provider: 'helo',
+      failure: 'permanent',
+      message:
+        'The Helo API key can use more than one channel. Set bulkEmail.helo.channelId to the one Ghost sends through',
+      statusCode: null,
+      providerCode: null,
+      help: HELO_HELP_URL,
+    });
+  }
+  return id;
+}
+
 /** 60 seconds, plus 10 for each whole MB of body */
 export function requestTimeoutMs(bodyBytes: number): number {
   return BASE_TIMEOUT_MS + Math.floor(bodyBytes / MB) * TIMEOUT_MS_PER_MB;

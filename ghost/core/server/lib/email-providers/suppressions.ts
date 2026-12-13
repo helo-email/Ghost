@@ -1,7 +1,8 @@
 export type SuppressionReason = 'bounce' | 'complaint' | 'unsubscribe';
 
 /**
- * `not-permitted`: the provider keeps this suppression, so the address stays blocked there.
+ * `not-permitted`: the provider keeps this suppression, or another for the address that it won't
+ * remove, so the address stays blocked there.
  * `failed`: the request failed, so the suppression may still be in place.
  */
 export type SuppressionRemoval = 'removed' | 'not-permitted' | 'failed';

@@ -23,10 +23,17 @@ const assert = require('node:assert/strict');
  */
 
 /**
+ * `not-permitted`: the email provider keeps the address suppressed, so Ghost keeps its own record.
+ * `failed`: an error stopped the removal, so the address may still be suppressed.
+ *
+ * @typedef {'removed' | 'not-permitted' | 'failed'} EmailRemoval
+ */
+
+/**
  * @typedef {object} IEmailSuppressionList
  * @prop {(email: string) => Promise<EmailSuppressionData>} getSuppressionData
  * @prop {(emails: string[]) => Promise<EmailSuppressionData[]>} getBulkSuppressionData
- * @prop {(email: string) => Promise<boolean>} removeEmail
+ * @prop {(email: string) => Promise<EmailRemoval>} removeEmail
  */
 
 /**

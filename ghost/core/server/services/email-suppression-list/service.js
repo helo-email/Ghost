@@ -2,11 +2,11 @@ const models = require('../../models');
 const StoredEmailSuppressionList = require('./stored-email-suppression-list');
 
 /**
- * @param {() => import('../../lib/email-providers/suppressions').SuppressionGateway} getSuppressionGateway
+ * @param {() => Pick<import('../../lib/email-providers/provider').EmailProvider, 'capabilities' | 'suppressions'>} getEmailProvider
  */
-module.exports = function createEmailSuppressionList(getSuppressionGateway) {
+module.exports = function createEmailSuppressionList(getEmailProvider) {
   return new StoredEmailSuppressionList({
     Suppression: models.Suppression,
-    getSuppressionGateway,
+    getEmailProvider,
   });
 };

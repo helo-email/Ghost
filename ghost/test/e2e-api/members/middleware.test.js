@@ -345,6 +345,27 @@ describe('Comments API', function () {
 
       assert.equal(member.get('email_disabled'), false);
     });
+
+    it("can't remove a suppression the email provider keeps", async function () {
+      const emailProvider = require('../../../core/server/services/email-provider').default;
+      sinon.stub(emailProvider.service.suppressions, 'remove').resolves('not-permitted');
+      const suppression = await models.Suppression.add({
+        email: member.get('email'),
+        reason: 'spam',
+      });
+      await member.save({ email_disabled: true });
+
+      try {
+        await membersAgent.delete(`/api/member/suppression`).expectStatus(422);
+
+        assert.ok(await models.Suppression.findOne({ email: member.get('email') }));
+        await member.refresh();
+        assert.equal(member.get('email_disabled'), true);
+      } finally {
+        await models.Suppression.destroy({ id: suppression.id });
+        await member.save({ email_disabled: false });
+      }
+    });
   });
 
   describe('when caching members content is enabled', function () {

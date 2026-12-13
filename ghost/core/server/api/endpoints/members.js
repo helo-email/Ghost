@@ -531,6 +531,9 @@ const controller = {
     },
     async query(frame) {
       const emailSuppressionList = require('../../services/email-suppression-list');
+      const {
+        assertSuppressionRemoved,
+      } = require('../../services/email-suppression-list/removal-errors');
 
       // Get the member first to retrieve their email
       const member = await membersService.api.memberBREADService.read(
@@ -545,13 +548,7 @@ const controller = {
       }
 
       // Remove the email from the suppression list
-      const didRemoveSuppression = await emailSuppressionList.removeEmail(member.email);
-
-      if (!didRemoveSuppression) {
-        throw new errors.InternalServerError({
-          message: 'Failed to remove email suppression.',
-        });
-      }
+      assertSuppressionRemoved(await emailSuppressionList.removeEmail(member.email));
 
       // Update the member to re-enable email
       await membersService.api.memberBREADService.edit(

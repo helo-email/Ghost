@@ -26,7 +26,12 @@ function isUndeliverableAddress({ code, enhancedCode, message }) {
   return !!status && (status.startsWith('5.1.') || status === '5.2.1');
 }
 
-/** @import {SuppressionGateway} from '../../lib/email-providers/suppressions' */
+/** @import {EmailProvider} from '../../lib/email-providers/provider' */
+/** @import {SuppressionReason} from '../../lib/email-providers/suppressions' */
+/** @import {EmailRemoval} from './email-suppression-list' */
+
+/** @type {ReadonlyArray<SuppressionReason>} */
+const REASONS = ['bounce', 'complaint', 'unsubscribe'];
 
 /**
  * Ghost's own suppression list, stored in its database. It records the bounces and complaints the
@@ -38,26 +43,37 @@ class StoredEmailSuppressionList {
   /**
    * @param {object} deps
    * @param {import('bookshelf').Model} deps.Suppression
-   * @param {() => SuppressionGateway} deps.getSuppressionGateway The email provider's suppression list
+   * @param {() => Pick<EmailProvider, 'capabilities' | 'suppressions'>} deps.getEmailProvider
    */
   constructor(deps) {
     this.Suppression = deps.Suppression;
-    this.getSuppressionGateway = deps.getSuppressionGateway;
+    this.getEmailProvider = deps.getEmailProvider;
   }
 
   /**
-   * Removes the address from the provider's lists, then from Ghost's own. A provider-side removal
-   * that fails is logged by the provider and doesn't stop Ghost's own record being removed.
+   * Removes the address from each of the provider's lists it lets Ghost remove from, then from
+   * Ghost's own. While the provider keeps the address suppressed, Ghost keeps its own record too,
+   * as the provider would drop the member's mail. A provider-side removal that fails is logged by
+   * the provider and doesn't stop Ghost's own record being removed.
+   *
+   * @param {string} email
+   * @returns {Promise<EmailRemoval>}
    */
   async removeEmail(email) {
+    let kept = false;
     try {
-      const gateway = this.getSuppressionGateway();
-      await gateway.remove(email, 'bounce');
-      await gateway.remove(email, 'complaint');
-      await gateway.remove(email, 'unsubscribe');
+      const provider = this.getEmailProvider();
+      for (const reason of REASONS) {
+        if (provider.capabilities.removableSuppressions.has(reason)) {
+          kept = (await provider.suppressions.remove(email, reason)) === 'not-permitted' || kept;
+        }
+      }
     } catch (err) {
       logging.error(err);
-      return false;
+      return 'failed';
+    }
+    if (kept) {
+      return 'not-permitted';
     }
 
     try {
@@ -68,15 +84,15 @@ class StoredEmailSuppressionList {
       });
     } catch (err) {
       logging.error(err);
-      return false;
+      return 'failed';
     }
 
-    return true;
+    return 'removed';
   }
 
   async removeUnsubscribe(email) {
     try {
-      await this.getSuppressionGateway().remove(email, 'unsubscribe');
+      await this.getEmailProvider().suppressions.remove(email, 'unsubscribe');
     } catch (err) {
       logging.error(err);
       return false;
@@ -85,7 +101,7 @@ class StoredEmailSuppressionList {
 
   async removeComplaint(email) {
     try {
-      await this.getSuppressionGateway().remove(email, 'complaint');
+      await this.getEmailProvider().suppressions.remove(email, 'complaint');
     } catch (err) {
       logging.error(err);
       return false;
