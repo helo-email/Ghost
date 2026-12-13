@@ -4,6 +4,7 @@ const tpl = require('@tryghost/tpl');
 const { parseCondition } = require('../../lib/filters');
 const {
   RETRY_UNKNOWN_OUTCOME_CODE,
+  RETRY_PROVIDER_UNAVAILABLE_CODE,
   RETRY_NOT_FAILED_CODE,
 } = require('../email-service/email-service');
 
@@ -196,6 +197,13 @@ class PostEmailHandler {
         // the resend, leaving the email failed.
         logging.warn(
           `Post ${postId} was saved without retrying email ${email.id}: delivery outcome is unknown`,
+        );
+        return;
+      }
+      if (err.code === RETRY_PROVIDER_UNAVAILABLE_CODE) {
+        // As above: the post stays saved, and the email waits for its provider
+        logging.warn(
+          `Post ${postId} was saved without retrying email ${email.id}: its batches' email provider is no longer active`,
         );
         return;
       }

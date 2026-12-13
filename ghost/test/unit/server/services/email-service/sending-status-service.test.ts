@@ -7,6 +7,7 @@ describe('SendingStatusService', function () {
   let service: SendingStatusService;
   let batchCount: number;
   let aggregateCountsAsStrings: boolean;
+  let activeProvider: 'mailgun' | 'helo';
 
   beforeEach(async function () {
     aggregateCountsAsStrings = false;
@@ -40,6 +41,7 @@ describe('SendingStatusService', function () {
       table.string('status').notNullable();
       table.integer('email_count').notNullable();
       table.integer('preflight_email_count').nullable();
+      table.dateTime('prepared_at').nullable();
       table.dateTime('updated_at').nullable();
     });
     await knex.schema.createTable('email_batches', (table) => {
@@ -51,6 +53,7 @@ describe('SendingStatusService', function () {
       table.integer('recipient_count').nullable();
       table.integer('submitted_count').nullable();
       table.integer('submission_excluded_count').nullable();
+      table.string('email_provider').nullable();
     });
     await knex.schema.createTable('email_recipients', (table) => {
       table.string('id').primary();
@@ -58,7 +61,8 @@ describe('SendingStatusService', function () {
       table.string('batch_id').notNullable();
     });
 
-    service = new SendingStatusService({ knex });
+    activeProvider = 'mailgun';
+    service = new SendingStatusService({ knex, getActiveProvider: () => activeProvider });
     batchCount = 0;
   });
 
@@ -70,15 +74,18 @@ describe('SendingStatusService', function () {
     status,
     emailCount,
     updatedAt = '2026-09-02 11:59:59',
+    preparedAt = null,
   }: {
     status: string;
     emailCount: number;
     updatedAt?: string;
+    preparedAt?: string | null;
   }) {
     await knex('emails').insert({
       id: 'email-id',
       status,
       email_count: emailCount,
+      prepared_at: preparedAt,
       updated_at: updatedAt,
     });
   }
@@ -88,11 +95,13 @@ describe('SendingStatusService', function () {
     createdAt,
     updatedAt = createdAt,
     recipientCount = 10,
+    emailProvider = null,
   }: {
     status: string;
     createdAt: string;
     updatedAt?: string;
     recipientCount?: number;
+    emailProvider?: 'mailgun' | 'helo' | null;
   }) {
     batchCount += 1;
     const id = `batch-${batchCount}`;
@@ -102,6 +111,7 @@ describe('SendingStatusService', function () {
       status,
       created_at: createdAt,
       updated_at: updatedAt,
+      email_provider: emailProvider,
     });
     if (recipientCount === 0) {
       return;
@@ -126,6 +136,72 @@ describe('SendingStatusService', function () {
     await knex('email_batches').where('id', 'batch-1').update({ status: 'submitting' });
     const unknownOutcome = await service.statusFor('email-id');
     assert.equal(Reflect.get(unknownOutcome!.sending, 'retryable'), false);
+  });
+
+  describe('after a switch of email provider', function () {
+    const preparedAt = '2026-09-02 11:59:00';
+
+    async function retryable() {
+      const status = await service.statusFor('email-id');
+      return Reflect.get(status!.sending, 'retryable');
+    }
+
+    it("blocks a retry of a prepared email whose unsent batches are another provider's", async function () {
+      await addEmail({ status: 'failed', emailCount: 20, preparedAt });
+      await addBatch({ status: 'failed', createdAt: '2026-09-02 12:00:00' });
+      await addBatch({
+        status: 'submitted',
+        createdAt: '2026-09-02 12:00:00',
+        emailProvider: 'mailgun',
+      });
+      activeProvider = 'helo';
+
+      assert.equal(await retryable(), false);
+      assert.deepEqual(await service.retryEligibilityFor('email-id'), {
+        blockedBy: 'provider-unavailable',
+        provider: 'mailgun',
+      });
+
+      activeProvider = 'mailgun';
+      assert.equal(await retryable(), true);
+      assert.equal(await service.retryEligibilityFor('email-id'), 'retryable');
+    });
+
+    it('allows a retry once only batches sent by another provider remain', async function () {
+      await addEmail({ status: 'failed', emailCount: 20, preparedAt });
+      await addBatch({
+        status: 'submitted',
+        createdAt: '2026-09-02 12:00:00',
+        emailProvider: 'mailgun',
+      });
+      await addBatch({
+        status: 'pending',
+        createdAt: '2026-09-02 12:00:00',
+        emailProvider: 'helo',
+      });
+      activeProvider = 'helo';
+
+      assert.equal(await retryable(), true);
+      assert.equal(await service.retryEligibilityFor('email-id'), 'retryable');
+    });
+
+    it('allows a retry of an unprepared email, which is prepared again for the active provider', async function () {
+      await addEmail({ status: 'failed', emailCount: 20 });
+      await addBatch({ status: 'pending', createdAt: '2026-09-02 12:00:00' });
+      activeProvider = 'helo';
+
+      assert.equal(await retryable(), true);
+      assert.equal(await service.retryEligibilityFor('email-id'), 'retryable');
+    });
+
+    it('reports an unknown outcome before an unavailable provider', async function () {
+      await addEmail({ status: 'failed', emailCount: 20, preparedAt });
+      await addBatch({ status: 'submitting', createdAt: '2026-09-02 12:00:00' });
+      await addBatch({ status: 'failed', createdAt: '2026-09-02 12:00:00' });
+      activeProvider = 'helo';
+
+      assert.equal(await service.retryEligibilityFor('email-id'), 'unknown-outcome');
+    });
   });
 
   it('answers retry eligibility with the same decision as the status read', async function () {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { EmailProviderName } from '../../lib/email-providers/provider';
 import type { StoredSendingStatus } from './sending-status-schema';
 
 const ETA_WINDOW_MS = 60_000;
@@ -114,6 +115,51 @@ export function buildSendingStatus(email: SendingEmail, batches: SendingBatch[])
 // A submitting batch may already have been accepted by the provider.
 export function isRetryable(batchStatuses: StoredSendingStatus[]): boolean {
   return !batchStatuses.includes('submitting');
+}
+
+/** A batch as the provider check reads it. A batch from before Ghost recorded providers is Mailgun's */
+export interface ProviderBatch {
+  status: StoredSendingStatus;
+  emailProvider: EmailProviderName | null;
+}
+
+/**
+ * The provider an unsent batch was prepared for, when that isn't the active provider. Ghost sends a
+ * batch only through its own provider: a failed batch may have been partly accepted, and Mailgun's
+ * and Helo's batch sizes and payloads differ. So such a batch waits until its provider is active
+ * again.
+ */
+export function unavailableBatchProvider(
+  batches: ReadonlyArray<ProviderBatch>,
+  activeProvider: EmailProviderName,
+): EmailProviderName | null {
+  for (const batch of batches) {
+    const provider = batch.emailProvider ?? 'mailgun';
+    if ((batch.status === 'pending' || batch.status === 'failed') && provider !== activeProvider) {
+      return provider;
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a retry sends the email's existing batches. An email whose preparation never finished
+ * has only pending batches, which a retry discards and prepares again for the active provider
+ */
+export function reusesBatches(prepared: boolean, batches: ReadonlyArray<ProviderBatch>): boolean {
+  return prepared || batches.some((batch) => batch.status !== 'pending');
+}
+
+/** Each provider's name as a site owner sees it */
+const EMAIL_PROVIDER_LABELS: Readonly<Record<EmailProviderName, string>> = {
+  mailgun: 'Mailgun',
+  helo: 'Helo',
+};
+
+/** Why an email's remaining batches can't be sent, as the site owner reads it */
+export function providerUnavailableMessage(provider: EmailProviderName): string {
+  const label = EMAIL_PROVIDER_LABELS[provider];
+  return `This newsletter's remaining emails were prepared for ${label}, which is no longer your email provider. Switch back to ${label} to send them.`;
 }
 
 function sumRecipients(batches: SendingBatch[]): number {

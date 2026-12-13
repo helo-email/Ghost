@@ -80,10 +80,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
   let renderer: { getSegments: sinon.SinonStub };
   let segmenter: { getMemberFilterForSegment: sinon.SinonStub };
   let sender: {
-    name: 'mailgun';
+    name: 'mailgun' | 'helo';
     capabilities: { scheduledDelivery: boolean };
     getMaximumRecipients: () => number;
-    getProviderName: () => 'mailgun';
+    getProviderName: () => 'mailgun' | 'helo';
     getTargetDeliveryWindow: () => number;
     sendBatch: sinon.SinonStub;
   };
@@ -125,7 +125,7 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       capabilities: { scheduledDelivery: true },
       getMaximumRecipients: () => 2,
       // Some tests pass this provider as the sending service too
-      getProviderName: () => 'mailgun',
+      getProviderName: () => sender.name,
       getTargetDeliveryWindow: () => 0,
       sendBatch: sinon.stub().resolves({ messageId: 'accepted', providerBatchId: null }),
     };
@@ -355,7 +355,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     const scheduleEmail = sinon.stub();
     const retryService = new EmailService({
       models,
-      sendingStatusService: new SendingStatusService({ knex: db.knex }),
+      sendingStatusService: new SendingStatusService({
+        knex: db.knex,
+        getActiveProvider: () => 'mailgun',
+      }),
       batchSendingService: {
         updateStatusLock: BatchSendingService.prototype.updateStatusLock.bind(service),
         scheduleEmail,
@@ -431,7 +434,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     });
     const retryService = new EmailService({
       models,
-      sendingStatusService: new SendingStatusService({ knex: db.knex }),
+      sendingStatusService: new SendingStatusService({
+        knex: db.knex,
+        getActiveProvider: () => 'mailgun',
+      }),
       batchSendingService: {
         updateStatusLock: BatchSendingService.prototype.updateStatusLock.bind(service),
         scheduleEmail,
@@ -548,6 +554,56 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       );
     assert.equal(sentIds.length, 4);
     assert.equal(new Set(sentIds).size, 4);
+  });
+
+  it("doesn't resume frozen recipients through a provider they weren't prepared for", async function () {
+    stubEmailRelations();
+    await service.createBatches(data);
+    sender.sendBatch.callsFake(async () => {
+      service.onPreStop();
+      return { messageId: 'accepted-before-shutdown', providerBatchId: null };
+    });
+    await service.emailJob({ emailId: email.id });
+    await service.onShutdown();
+    const stopped = await db
+      .knex('email_batches')
+      .select('id', 'status', 'email_provider')
+      .where({ email_id: email.id })
+      .orderBy('id');
+    assert.ok(stopped.some((batch) => batch.status === 'pending'));
+    assert.ok(stopped.every((batch) => batch.email_provider === 'mailgun'));
+    sender.sendBatch.resetHistory();
+
+    // The site restarts sending with Helo
+    sender.name = 'helo';
+    await createService().emailJob({ emailId: email.id });
+
+    await email.refresh();
+    assert.equal(email.get('status'), 'failed');
+    assert.equal(
+      email.get('error'),
+      "This newsletter's remaining emails were prepared for Mailgun, which is no longer your email provider. Switch back to Mailgun to send them.",
+    );
+    sinon.assert.notCalled(sender.sendBatch);
+    assert.deepEqual(
+      await db
+        .knex('email_batches')
+        .select('id', 'status', 'email_provider')
+        .where({ email_id: email.id })
+        .orderBy('id'),
+      stopped,
+    );
+    let activeProvider: 'mailgun' | 'helo' = 'helo';
+    const statusService = new SendingStatusService({
+      knex: db.knex,
+      getActiveProvider: () => activeProvider,
+    });
+    assert.deepEqual(await statusService.retryEligibilityFor(email.id), {
+      blockedBy: 'provider-unavailable',
+      provider: 'mailgun',
+    });
+    activeProvider = 'mailgun';
+    assert.equal(await statusService.retryEligibilityFor(email.id), 'retryable');
   });
 
   it('stops accounted cleanup between chunks without deleting the batch metadata', async function () {
@@ -678,7 +734,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
       { status: 'submitted', submitted_count: 0, submission_excluded_count: 1 },
       { patch: true },
     );
-    const statusService = new SendingStatusService({ knex: db.knex });
+    const statusService = new SendingStatusService({
+      knex: db.knex,
+      getActiveProvider: () => 'mailgun',
+    });
     const queries: string[] = [];
     const recordQuery = ({ sql }: { sql: string }) => queries.push(sql);
     db.knex.on('query', recordQuery);
@@ -719,7 +778,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
         submission_excluded_count: 0,
       });
     await corrupt.save({ status: 'failed', recipient_count: null }, { patch: true });
-    const result = await new SendingStatusService({ knex: db.knex }).statusFor(email.id);
+    const result = await new SendingStatusService({
+      knex: db.knex,
+      getActiveProvider: () => 'mailgun',
+    }).statusFor(email.id);
     assert.ok(result);
     assert.equal(result.sending.status, 'failed');
     assert.deepEqual(result.sending.progress, {
@@ -1567,7 +1629,10 @@ describe('Recipient accounting through MySQL and Bookshelf', function () {
     await email.refresh();
     assert.equal(email.get('status'), 'failed');
     assert.doesNotMatch(email.get('error'), /partially sent/);
-    const result = await new SendingStatusService({ knex: db.knex }).statusFor(email.id);
+    const result = await new SendingStatusService({
+      knex: db.knex,
+      getActiveProvider: () => 'mailgun',
+    }).statusFor(email.id);
     assert.equal(result?.sending.progress.completed, 2);
     assert.equal(result?.sending.progress.total, 4);
   });

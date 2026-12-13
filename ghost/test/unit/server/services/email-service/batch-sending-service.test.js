@@ -308,6 +308,7 @@ describe('Batch Sending Service', function () {
           getTargetDeliveryWindow() {
             return 0;
           },
+          getProviderName: () => 'mailgun',
         },
       });
       const email = createModel({
@@ -335,6 +336,7 @@ describe('Batch Sending Service', function () {
       });
       const service = new BatchSendingService({
         models: { EmailBatch },
+        sendingService: { getProviderName: () => 'mailgun' },
       });
       const email = createModel({
         status: 'submitting',
@@ -355,12 +357,63 @@ describe('Batch Sending Service', function () {
       assert.equal(argument.batches, createdBatches);
     });
 
+    it("stops before claiming a batch when unsent batches are another provider's", async function () {
+      const service = new BatchSendingService({
+        models: { EmailBatch: createModelClass({ findAll: [] }) },
+        sendingService: { getProviderName: () => 'helo' },
+      });
+      const email = createModel({
+        status: 'submitting',
+        newsletter: createModel({}),
+        post: createModel({}),
+      });
+      const sendBatches = sinon.stub(service, 'sendBatches').resolves();
+      sinon
+        .stub(service, 'createBatches')
+        .resolves([
+          createModel({ status: 'submitted', email_provider: null }),
+          createModel({ status: 'failed', email_provider: null }),
+          createModel({ status: 'pending', email_provider: 'helo' }),
+        ]);
+
+      await assert.rejects(service.sendEmail(email), {
+        code: 'BULK_EMAIL_PROVIDER_UNAVAILABLE',
+        message:
+          "This newsletter's remaining emails were prepared for Mailgun, which is no longer your email provider. Switch back to Mailgun to send them.",
+      });
+      sinon.assert.notCalled(sendBatches);
+    });
+
+    it('sends once the only batches for another provider have been submitted', async function () {
+      const service = new BatchSendingService({
+        models: { EmailBatch: createModelClass({ findAll: [] }) },
+        sendingService: { getProviderName: () => 'helo' },
+      });
+      const email = createModel({
+        status: 'submitting',
+        newsletter: createModel({}),
+        post: createModel({}),
+      });
+      const sendBatches = sinon.stub(service, 'sendBatches').resolves();
+      sinon
+        .stub(service, 'createBatches')
+        .resolves([
+          createModel({ status: 'submitted', email_provider: 'mailgun' }),
+          createModel({ status: 'pending', email_provider: 'helo' }),
+        ]);
+
+      await service.sendEmail(email);
+
+      sinon.assert.calledOnce(sendBatches);
+    });
+
     it('passes deadline to sendBatches if target delivery window is set', async function () {
       const EmailBatch = createModelClass({
         findAll: [],
       });
       const service = new BatchSendingService({
         models: { EmailBatch },
+        sendingService: { getProviderName: () => 'mailgun' },
       });
       const email = createModel({
         status: 'submitting',
@@ -2333,6 +2386,7 @@ describe('Batch Sending Service', function () {
           getTargetDeliveryWindow() {
             return 0;
           },
+          getProviderName: () => 'mailgun',
         },
       });
       // Reach the real send loop (with its worker fan-out) through emailJob, the single
@@ -2450,6 +2504,7 @@ describe('Batch Sending Service', function () {
           getTargetDeliveryWindow() {
             return 0;
           },
+          getProviderName: () => 'mailgun',
         },
       });
 

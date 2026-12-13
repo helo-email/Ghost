@@ -21,6 +21,7 @@ const EmailRenderer = require('./email-renderer');
 const EmailSegmenter = require('./email-segmenter');
 const SendingService = require('./sending-service');
 const { isSendablePostStatus } = require('./send-eligibility');
+const { providerUnavailableMessage } = require('./sending-status');
 const logging = require('@tryghost/logging');
 const { builder: f } = require('../../lib/filters');
 
@@ -39,6 +40,7 @@ const RESUMABLE_EMAIL_STATUSES = ['pending', 'submitting'];
 
 const RETRY_UNKNOWN_OUTCOME_CODE = 'EMAIL_RETRY_UNKNOWN_OUTCOME';
 const RETRY_NOT_FAILED_CODE = 'BULK_EMAIL_RETRY_NOT_FAILED';
+const RETRY_PROVIDER_UNAVAILABLE_CODE = 'EMAIL_RETRY_PROVIDER_UNAVAILABLE';
 
 class EmailService {
   #batchSendingService;
@@ -455,6 +457,12 @@ class EmailService {
         code: RETRY_UNKNOWN_OUTCOME_CODE,
       });
     }
+    if (typeof eligibility === 'object' && eligibility.blockedBy === 'provider-unavailable') {
+      throw new errors.BadRequestError({
+        message: providerUnavailableMessage(eligibility.provider),
+        code: RETRY_PROVIDER_UNAVAILABLE_CODE,
+      });
+    }
   }
 
   /**
@@ -634,4 +642,5 @@ class EmailService {
 
 module.exports = EmailService;
 module.exports.RETRY_UNKNOWN_OUTCOME_CODE = RETRY_UNKNOWN_OUTCOME_CODE;
+module.exports.RETRY_PROVIDER_UNAVAILABLE_CODE = RETRY_PROVIDER_UNAVAILABLE_CODE;
 module.exports.RETRY_NOT_FAILED_CODE = RETRY_NOT_FAILED_CODE;

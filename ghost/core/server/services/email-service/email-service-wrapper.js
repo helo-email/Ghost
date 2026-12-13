@@ -130,7 +130,10 @@ class EmailServiceWrapper {
       resumeMaxAgeMs: configService.get('bulkEmail:resumeMaxAgeMs'),
       batchCreationConcurrency,
     });
-    const sendingStatusService = new SendingStatusService({ knex: db.knex });
+    const sendingStatusService = new SendingStatusService({
+      knex: db.knex,
+      getActiveProvider: () => sendingService.getProviderName(),
+    });
 
     this.batchSendingService = batchSendingService;
     this.registerShutdownTasks(ghostServer);

@@ -11,6 +11,7 @@ export const DbEmailSendingRow = z.object({
   status: StoredSendingStatus,
   email_count: DbCount,
   preflight_email_count: DbCount.nullable(),
+  prepared_at: DbDate.nullable(),
   updated_at: DbDate.nullable(),
 });
 export type DbEmailSendingRow = z.output<typeof DbEmailSendingRow>;
@@ -23,3 +24,9 @@ export const DbBatchSendingRow = z.object({
   accounted_recipient_count: DbCount.optional(),
 });
 export type DbBatchSendingRow = z.output<typeof DbBatchSendingRow>;
+
+export const DbBatchProviderRow = z.object({
+  status: StoredSendingStatus,
+  email_provider: z.enum(['mailgun', 'helo']).nullable(),
+});
+export type DbBatchProviderRow = z.output<typeof DbBatchProviderRow>;

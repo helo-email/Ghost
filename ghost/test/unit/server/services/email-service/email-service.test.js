@@ -420,6 +420,29 @@ describe('Email Service', function () {
       sinon.assert.notCalled(scheduleEmail);
     });
 
+    it("rejects a retry while the email's batches belong to another provider", async function () {
+      const email = createModel({
+        status: 'failed',
+        error: 'Original error',
+        post: createModel({ status: 'published' }),
+      });
+      sendingStatusService.retryEligibilityFor.resolves({
+        blockedBy: 'provider-unavailable',
+        provider: 'mailgun',
+      });
+
+      await assert.rejects(
+        service.retryEmail(email),
+        (err) =>
+          err.statusCode === 400 &&
+          err.code === 'EMAIL_RETRY_PROVIDER_UNAVAILABLE' &&
+          err.message ===
+            "This newsletter's remaining emails were prepared for Mailgun, which is no longer your email provider. Switch back to Mailgun to send them.",
+      );
+      assert.equal(email.get('status'), 'failed');
+      sinon.assert.notCalled(scheduleEmail);
+    });
+
     it('rejects a stale failed email when the current send is already active', async function () {
       const email = createModel({ status: 'failed', post: createModel({ status: 'sent' }) });
       sendingStatusService.retryEligibilityFor.resolves('not-failed');

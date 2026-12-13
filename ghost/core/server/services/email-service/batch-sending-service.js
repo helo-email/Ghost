@@ -21,6 +21,7 @@ const {
   waitForPreparationRetry,
 } = require('./recipient-preparation');
 const { isRequestTooOld, isSendablePostStatus } = require('./send-eligibility');
+const { providerUnavailableMessage, unavailableBatchProvider } = require('./sending-status');
 const messages = {
   emailErrorPartialFailure:
     'An error occurred, and your newsletter was only partially sent. Please retry sending the remaining emails.',
@@ -31,6 +32,7 @@ const messages = {
 const MAX_SENDING_CONCURRENCY = 2;
 const SHUTDOWN_CODE = 'BULK_EMAIL_SHUTDOWN_IN_PROGRESS';
 const RECIPIENT_READ_MISMATCH = 'BULK_EMAIL_RECIPIENT_READ_MISMATCH';
+const PROVIDER_UNAVAILABLE_CODE = 'BULK_EMAIL_PROVIDER_UNAVAILABLE';
 
 /**
  * @typedef {import('./sending-service')} SendingService
@@ -487,7 +489,30 @@ class BatchSendingService {
     // Rebuild until prepared_at is saved. Emails with null preflight_email_count
     // whose submission has already started reuse their existing batches instead.
     const batches = await this.createBatches({ email, newsletter, post });
+    this.#assertBatchProvidersActive(batches);
     return await this.sendBatches({ email, batches, post, newsletter });
+  }
+
+  /**
+   * A batch is sent only through the provider it was prepared for, so an email whose unsent
+   * batches belong to another provider stops before claiming any. Its batches stay as they are, and
+   * it can be retried once that provider is active again.
+   * @param {EmailBatch[]} batches
+   */
+  #assertBatchProvidersActive(batches) {
+    const provider = unavailableBatchProvider(
+      batches.map((batch) => ({
+        status: batch.get('status'),
+        emailProvider: batch.get('email_provider') ?? null,
+      })),
+      this.#sendingService.getProviderName(),
+    );
+    if (provider) {
+      throw new errors.EmailError({
+        code: PROVIDER_UNAVAILABLE_CODE,
+        message: providerUnavailableMessage(provider),
+      });
+    }
   }
 
   /**

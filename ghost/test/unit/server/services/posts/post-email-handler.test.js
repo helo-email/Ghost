@@ -559,6 +559,29 @@ describe('PostEmailHandler', function () {
       );
     });
 
+    it("keeps the failed email when its batches' provider is no longer active", async function () {
+      const email = createMockEmail('failed');
+      const model = createMockModel({ email });
+      model.id = 'post-123';
+      const warn = sinon.stub(require('@tryghost/logging'), 'warn');
+      mockEmailService.retryEmail.rejects(
+        Object.assign(new Error('Prepared for Mailgun'), {
+          code: 'EMAIL_RETRY_PROVIDER_UNAVAILABLE',
+        }),
+      );
+
+      const sendEmail = await postEmailHandler.createOrRetryEmail(model, { transacting: {} });
+      await sendEmail();
+
+      assert.equal(model.relations.email, email);
+      assert.equal(email.get('status'), 'failed');
+      sinon.assert.notCalled(model.set);
+      sinon.assert.calledOnceWithExactly(
+        warn,
+        "Post post-123 was saved without retrying email email-123: its batches' email provider is no longer active",
+      );
+    });
+
     it('propagates retry failures other than a lost claim', async function () {
       const model = createMockModel({ email: createMockEmail('failed') });
       const error = new Error('Database unavailable');

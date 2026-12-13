@@ -221,6 +221,40 @@ describe('Emails API', function () {
     }
   });
 
+  it("reports and rejects retries while the email's batches belong to another provider", async function () {
+    const email = fixtureManager.get('emails', 1);
+    const original = await db.knex('emails').where('id', email.id).first();
+    // Prepared for Helo, while the site sends with Mailgun
+    await db.knex('emails').where('id', email.id).update({ prepared_at: new Date() });
+    const batch = await models.EmailBatch.add({
+      email_id: email.id,
+      status: 'failed',
+      email_provider: 'helo',
+    });
+    try {
+      await agent
+        .get(`emails/${email.id}/status/`)
+        .expectStatus(200)
+        .expect(({ body }) => {
+          assert.equal(body.email_statuses[0].sending.retryable, false);
+        });
+      await agent
+        .put(`emails/${email.id}/retry/`)
+        .expectStatus(400)
+        .expect(({ body }) => {
+          assert.equal(
+            body.errors[0].message,
+            "This newsletter's remaining emails were prepared for Helo, which is no longer your email provider. Switch back to Helo to send them.",
+          );
+        });
+      const currentEmail = await models.Email.findOne({ id: email.id });
+      assert.equal(currentEmail.get('status'), 'failed');
+    } finally {
+      await db.knex('email_batches').where('id', batch.id).del();
+      await db.knex('emails').where('id', email.id).update({ prepared_at: original.prepared_at });
+    }
+  });
+
   it('republishes a post without retrying its unknown-outcome email', async function () {
     const email = fixtureManager.get('emails', 1);
     const originalPost = await db.knex('posts').where('id', email.post_id).first();
