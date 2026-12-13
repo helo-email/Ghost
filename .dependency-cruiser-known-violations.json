@@ -417,6 +417,11 @@
   {
     "rule": "service-dependencies",
     "from": "ghost/core/server/services/jobs-service/register-job-handlers.ts",
+    "to": "ghost/core/server/services/email-analytics/jobs/helo-broadcast-reconcile-job.ts"
+  },
+  {
+    "rule": "service-dependencies",
+    "from": "ghost/core/server/services/jobs-service/register-job-handlers.ts",
     "to": "ghost/core/server/services/email-service/jobs/send-email-job.ts"
   },
   {

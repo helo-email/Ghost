@@ -185,6 +185,7 @@ describe('Media inliner service root', function () {
       gifts: { startFetch: sinon.stub().resolves() },
       automationAnalytics: { startFetch: sinon.stub().resolves() },
       newsletters: { startFetch: sinon.stub().resolves() },
+      broadcastReconciler: { reconcile: sinon.stub().resolves() },
       memberJobs: { cleanTokens: sinon.stub().resolves(0), cleanExpiredComped: sinon.stub() },
       giftService: {} as never,
       pendingCheckouts: { cleanUp: sinon.stub().resolves() },

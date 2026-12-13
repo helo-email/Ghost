@@ -1,6 +1,7 @@
 import EmailAnalyticsGiftFetchLatestJob from './email-analytics-gift-fetch-latest-job';
 import EmailAnalyticsAutomationFetchLatestJob from './email-analytics-automation-fetch-latest-job';
 import EmailAnalyticsFetchLatestJob from './email-analytics-fetch-latest-job';
+import HeloBroadcastReconcileJob from './helo-broadcast-reconcile-job';
 import moment from 'moment';
 import type { Job, JobConstructor } from '../../jobs-service/job';
 import type { JobsService } from '../../jobs-service/jobs-service';
@@ -20,6 +21,7 @@ type ExistingRecipientQuery = {
   where(column: string, operator: string, value: unknown): ExistingRecipientQuery;
   where(group: (builder: NotNullGroup) => void): ExistingRecipientQuery;
   whereNotNull(column: string): ExistingRecipientQuery;
+  whereNull(column: string): ExistingRecipientQuery;
   first(column: string): Promise<unknown>;
 };
 type Models = {
@@ -30,6 +32,9 @@ type Models = {
     query(): ExistingRecipientQuery;
   };
   GiftDelivery: {
+    query(): ExistingRecipientQuery;
+  };
+  EmailBatch: {
     query(): ExistingRecipientQuery;
   };
 };
@@ -76,6 +81,7 @@ export class EmailAnalyticsJobScheduler {
       this.scheduleRecurringNewslettersJob(),
       this.scheduleRecurringAutomationsJob(),
       this.scheduleRecurringGiftDeliveriesJob(),
+      this.scheduleRecurringHeloReconcileJob(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') {
@@ -97,6 +103,22 @@ export class EmailAnalyticsJobScheduler {
             .where('status', '<>', 'failed')
             .count(),
         ) > 0,
+    );
+  }
+
+  /**
+   * Schedules reading finished Helo broadcasts' failures. At startup it's needed only while a Helo
+   * batch is still unreconciled; a newsletter sent with Helo schedules it again
+   */
+  async scheduleRecurringHeloReconcileJob(skipUnreconciledCheck: boolean = false): Promise<void> {
+    await this.#scheduleOnce(HeloBroadcastReconcileJob, skipUnreconciledCheck, async () =>
+      Boolean(
+        await this.#models.EmailBatch.query()
+          .where('email_provider', '=', 'helo')
+          .whereNotNull('helo_broadcast_id')
+          .whereNull('helo_reconciled_at')
+          .first('id'),
+      ),
     );
   }
 

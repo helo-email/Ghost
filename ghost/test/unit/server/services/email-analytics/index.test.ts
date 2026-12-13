@@ -130,13 +130,13 @@ describe('email analytics service', function () {
       (constructor) => constructor.firstCall.returnValue,
     );
 
-    sinon.assert.calledThrice(registerPreStopTask);
     assert.deepEqual(
       registerPreStopTask.getCalls().map((call) => call.args[1]),
       [
         'Email analytics: newsletters (stop fetching)',
         'Email analytics: automations (stop fetching)',
         'Email analytics: gifts (stop fetching)',
+        'Email analytics: Helo broadcasts (stop fetching)',
       ],
     );
     for (const call of registerPreStopTask.getCalls()) {
@@ -148,7 +148,7 @@ describe('email analytics service', function () {
 
     const restarted = { registerPreStopTask: sinon.stub() };
     init({ ...dependencies, ghostServer: restarted });
-    sinon.assert.calledThrice(restarted.registerPreStopTask);
+    sinon.assert.callCount(restarted.registerPreStopTask, 4);
     for (const wrapper of wrappers) {
       sinon.assert.calledOnce(wrapper.onStart as sinon.SinonStub);
     }

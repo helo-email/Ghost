@@ -544,6 +544,7 @@ async function initServices({ ghostServer, config, prometheusClient, jobsService
     gifts: emailAnalytics.getGifts(),
     automationAnalytics: emailAnalytics.getAutomations(),
     newsletters: emailAnalytics.getNewsletters(),
+    broadcastReconciler: emailAnalytics.getBroadcastReconciler(),
     jobsService,
     memberJobs,
     giftService: giftService.service,

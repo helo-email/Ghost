@@ -39,6 +39,14 @@ exports.scheduleRecurringGiftDeliveriesJob = async (...args) => {
 };
 
 /**
+ * @param {Parameters<typeof EmailAnalyticsJobScheduler.prototype.scheduleRecurringHeloReconcileJob>} args
+ * @returns {Promise<void>}
+ */
+exports.scheduleRecurringHeloReconcileJob = async (...args) => {
+  await emailAnalyticsJobScheduler.scheduleRecurringHeloReconcileJob(...args);
+};
+
+/**
  * @returns {Promise<void>}
  */
 exports.scheduleRecurringJobs = async () => {

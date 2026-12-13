@@ -43,6 +43,10 @@ Current examples include:
   aggregation when it stores nothing new, so stopping it early would leave
   members uncounted. It is usually empty, because the latest pass has already
   stored those events.
+  The same scheduler adds a recurring job that reads finished Helo
+  broadcasts' failures and suppressions, which Helo reports only on the
+  broadcast. It runs in its own queue while a Helo batch is unreconciled, and
+  a newsletter sent with Helo schedules it again.
 
 For recurring work, copy the gift reminders job above, scheduled in
 [`gifts/jobs/index.js`](../../ghost/core/server/services/gifts/jobs/index.js).

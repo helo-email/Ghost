@@ -1,6 +1,8 @@
 import EmailAnalyticsGiftFetchLatestJob from '../email-analytics/jobs/email-analytics-gift-fetch-latest-job';
 import EmailAnalyticsAutomationFetchLatestJob from '../email-analytics/jobs/email-analytics-automation-fetch-latest-job';
 import EmailAnalyticsFetchLatestJob from '../email-analytics/jobs/email-analytics-fetch-latest-job';
+import HeloBroadcastReconcileJob from '../email-analytics/jobs/helo-broadcast-reconcile-job';
+import type { HeloBroadcastReconciler } from '../email-analytics/helo-broadcast-reconciler';
 import type { EmailAnalyticsPipeline } from '../email-analytics/email-analytics-pipeline';
 import { JobsService } from './jobs-service';
 import type { JobHandlingOptions } from './jobs-service';
@@ -46,6 +48,7 @@ interface RegisterJobHandlersDependencies {
   gifts: Pick<EmailAnalyticsPipeline, 'startFetch'>;
   automationAnalytics: Pick<EmailAnalyticsPipeline, 'startFetch'>;
   newsletters: Pick<EmailAnalyticsPipeline, 'startFetch'>;
+  broadcastReconciler: Pick<HeloBroadcastReconciler, 'reconcile'>;
   memberJobs: {
     cleanTokens(): Promise<number>;
     cleanExpiredComped(): Promise<unknown>;
@@ -80,6 +83,7 @@ export default function registerJobHandlers({
   gifts,
   automationAnalytics,
   newsletters,
+  broadcastReconciler,
   memberJobs,
   giftService,
   pendingCheckouts,
@@ -109,6 +113,11 @@ export default function registerJobHandlers({
       concurrency: 2,
     });
   }
+  // Like the pipelines, its own queue, and the reconciler skips an overlapping tick
+  jobsService.handle(HeloBroadcastReconcileJob, () => broadcastReconciler.reconcile(), {
+    queue: HeloBroadcastReconcileJob.type,
+    concurrency: 2,
+  });
 
   jobsService.handle(CleanTokensJob, async () => {
     await memberJobs.cleanTokens();

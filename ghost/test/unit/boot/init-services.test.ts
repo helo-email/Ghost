@@ -81,6 +81,7 @@ function createServicesHarness({ rescheduleOnBoot = true } = {}) {
         getGifts: () => ({}),
         getAutomations: () => ({}),
         getNewsletters: () => ({}),
+        getBroadcastReconciler: () => ({}),
         init: analytics,
       },
       './server/services/email-service': { init: email, service: {} },

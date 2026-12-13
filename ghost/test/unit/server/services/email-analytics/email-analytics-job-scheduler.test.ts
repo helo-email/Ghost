@@ -3,6 +3,7 @@ import EmailAnalyticsGiftFetchLatestJob from '../../../../../core/server/service
 import EmailAnalyticsAutomationFetchLatestJob from '../../../../../core/server/services/email-analytics/jobs/email-analytics-automation-fetch-latest-job';
 import sinon from 'sinon';
 import EmailAnalyticsFetchLatestJob from '../../../../../core/server/services/email-analytics/jobs/email-analytics-fetch-latest-job';
+import HeloBroadcastReconcileJob from '../../../../../core/server/services/email-analytics/jobs/helo-broadcast-reconcile-job';
 import { EmailAnalyticsJobScheduler } from '../../../../../core/server/services/email-analytics/jobs/email-analytics-job-scheduler';
 
 const logging = require('@tryghost/logging');
@@ -21,10 +22,12 @@ function buildAutomationsQuery(automatedEmailRecipient: unknown = null) {
   const query = {
     where: sinon.stub(),
     whereNotNull: sinon.stub(),
+    whereNull: sinon.stub(),
     first: sinon.stub().resolves(automatedEmailRecipient),
   };
   query.where.returns(query);
   query.whereNotNull.returns(query);
+  query.whereNull.returns(query);
 
   return query;
 }
@@ -35,16 +38,19 @@ function buildScheduler({
   emailCount = 1,
   automatedEmailRecipient = null,
   giftDelivery = null,
+  unreconciledHeloBatch = null,
 }: {
   emailAnalyticsEnabled?: boolean;
   backgroundJobEnabled?: boolean;
   emailCount?: string | number;
   automatedEmailRecipient?: unknown;
   giftDelivery?: unknown;
+  unreconciledHeloBatch?: unknown;
 } = {}) {
   const newsletterQuery = buildNewsletterQuery(emailCount);
   const automationsQuery = buildAutomationsQuery(automatedEmailRecipient);
   const giftQuery = buildAutomationsQuery(giftDelivery);
+  const heloBatchQuery = buildAutomationsQuery(unreconciledHeloBatch);
   const models = {
     Email: {
       where: newsletterQuery.where,
@@ -54,6 +60,9 @@ function buildScheduler({
     },
     GiftDelivery: {
       query: sinon.stub().returns(giftQuery),
+    },
+    EmailBatch: {
+      query: sinon.stub().returns(heloBatchQuery),
     },
   };
   const config = {
@@ -75,6 +84,7 @@ function buildScheduler({
     newsletterQuery,
     automationsQuery,
     giftQuery,
+    heloBatchQuery,
     models,
   };
 }
@@ -253,6 +263,42 @@ describe('EmailAnalyticsJobScheduler', function () {
       new EmailAnalyticsAutomationFetchLatestJob(),
       sinon.match.object,
     );
+  });
+
+  it('schedules Helo broadcast reconciliation while a Helo batch is unreconciled', async function () {
+    sinon.stub(Math, 'random').returns(0.2);
+    const { scheduler, jobsService, heloBatchQuery } = buildScheduler({
+      unreconciledHeloBatch: { id: 'batch-id' },
+    });
+
+    await scheduler.scheduleRecurringHeloReconcileJob();
+    await scheduler.scheduleRecurringHeloReconcileJob();
+
+    sinon.assert.calledOnceWithExactly(
+      jobsService.scheduleRecurring,
+      new HeloBroadcastReconcileJob(),
+      sinon.match.object,
+    );
+    sinon.assert.calledOnceWithExactly(heloBatchQuery.where, 'email_provider', '=', 'helo');
+    sinon.assert.calledOnceWithExactly(heloBatchQuery.whereNotNull, 'helo_broadcast_id');
+    sinon.assert.calledOnceWithExactly(heloBatchQuery.whereNull, 'helo_reconciled_at');
+  });
+
+  it('leaves Helo broadcast reconciliation unscheduled without an unreconciled Helo batch', async function () {
+    const { scheduler, jobsService } = buildScheduler();
+
+    await scheduler.scheduleRecurringHeloReconcileJob();
+
+    sinon.assert.notCalled(jobsService.scheduleRecurring);
+  });
+
+  it('schedules Helo broadcast reconciliation after a Helo send without looking', async function () {
+    const { scheduler, jobsService, models } = buildScheduler();
+
+    await scheduler.scheduleRecurringHeloReconcileJob(true);
+
+    sinon.assert.calledOnce(jobsService.scheduleRecurring);
+    sinon.assert.notCalled(models.EmailBatch.query);
   });
 
   it('does not add a job when no emails are found', async function () {

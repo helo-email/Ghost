@@ -75,10 +75,12 @@ export type HeloApi = {
    * for the current config and its channel. Times the request under `metric` when given, and
    * logs and rejects with an EmailProviderError. The SDK retries what it can safely repeat: a
    * GET, PUT or DELETE after a network error, 408 or 5xx, and any request after a 429.
+   * `logged` leaves out an error the caller expects, such as a 404 it handles.
    */
   request<T>(
     metric: HeloMetric | null,
     call: (helo: HeloClient, config: HeloConfig) => Promise<T>,
+    options?: { logged?: (error: EmailProviderError) => boolean },
   ): Promise<T>;
 };
 
@@ -232,7 +234,7 @@ export function createHeloApi({ getConfig, userAgent, logging, metrics }: HeloAp
   return {
     isConfigured: () => getConfig() !== null,
     getConfig,
-    request: (metric, call) => request(metric, call),
+    request: (metric, call, options) => request(metric, call, { logged: options?.logged }),
     sendMessage,
     async sendBroadcast(body, { idempotencyKey }) {
       const response: unknown = await request(

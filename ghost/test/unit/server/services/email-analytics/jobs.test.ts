@@ -126,6 +126,7 @@ describe.each(pipelines)('$type migration', function ({ JobClass, type, wrapperN
         Email: { where: sinon.stub() },
         AutomatedEmailRecipient: { query: sinon.stub() },
         GiftDelivery: { query: sinon.stub() },
+        EmailBatch: { query: sinon.stub() },
       },
       jobsService,
     });
@@ -148,6 +149,7 @@ describe.each(pipelines)('$type migration', function ({ JobClass, type, wrapperN
         Email: { where: sinon.stub() },
         AutomatedEmailRecipient: { query: sinon.stub() },
         GiftDelivery: { query: sinon.stub() },
+        EmailBatch: { query: sinon.stub() },
       },
       jobsService,
     });

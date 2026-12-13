@@ -14,6 +14,7 @@ describe('Email Service', function () {
   let emailRenderer;
   let sendingService;
   let scheduleRecurringNewslettersJob;
+  let scheduleRecurringHeloReconcileJob;
   let domainWarmingService;
   let getMembersCount;
   let sendingStatusService;
@@ -29,6 +30,7 @@ describe('Email Service', function () {
     scheduleEmail = sinon.stub().resolves();
     retryStatusLock = sinon.stub().resolves(null);
     scheduleRecurringNewslettersJob = sinon.stub().resolves();
+    scheduleRecurringHeloReconcileJob = sinon.stub().resolves();
     settings = {};
     settingsCache = {
       get(key) {
@@ -77,6 +79,7 @@ describe('Email Service', function () {
     };
     sendingService = {
       send: sinon.stub().returns(),
+      getProviderName: sinon.stub().returns('mailgun'),
     };
     domainWarmingService = {
       isEnabled: sinon.stub().returns(false),
@@ -127,6 +130,7 @@ describe('Email Service', function () {
       sendingService,
       emailAnalyticsJobs: {
         scheduleRecurringNewslettersJob,
+        scheduleRecurringHeloReconcileJob,
       },
       domainWarmingService,
     });
@@ -371,6 +375,15 @@ describe('Email Service', function () {
       assert.equal(await service.scheduleEmail(email), email);
       sinon.assert.calledOnceWithExactly(scheduleEmail, email);
       sinon.assert.calledOnceWithExactly(scheduleRecurringNewslettersJob, true);
+      sinon.assert.notCalled(scheduleRecurringHeloReconcileJob);
+    });
+
+    it('Schedules Helo broadcast reconciliation for an email sent with Helo', async function () {
+      sendingService.getProviderName.returns('helo');
+
+      await service.scheduleEmail(createModel({ status: 'pending' }));
+
+      sinon.assert.calledOnceWithExactly(scheduleRecurringHeloReconcileJob, true);
     });
 
     it('Ignores analytics job scheduling errors', async function () {

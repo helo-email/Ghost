@@ -34,6 +34,7 @@ describe('register-job-handlers', function () {
   let updateCheck: sinon.SinonStub;
   let signingKeys: { check: sinon.SinonStub };
   let authCleanup: { clearExpired: sinon.SinonStub };
+  let broadcastReconciler: { reconcile: sinon.SinonStub };
 
   // Handlers are looked up by their job type rather than registration order,
   // so adding a handler does not silently shift which one a test exercises.
@@ -68,11 +69,13 @@ describe('register-job-handlers', function () {
     updateCheck = sinon.stub().resolves();
     signingKeys = { check: sinon.stub().resolves() };
     authCleanup = { clearExpired: sinon.stub().resolves() };
+    broadcastReconciler = { reconcile: sinon.stub().resolves() };
 
     registerJobHandlers({
       gifts: { startFetch: sinon.stub().resolves() },
       automationAnalytics: { startFetch: sinon.stub().resolves() },
       newsletters: { startFetch: sinon.stub().resolves() },
+      broadcastReconciler,
       jobsService,
       memberJobs,
       giftService,
@@ -359,6 +362,17 @@ describe('register-job-handlers', function () {
     await handlerFor('tinybird-sync')({});
 
     sinon.assert.calledOnceWithExactly(tinybirdSync.sync);
+  });
+
+  it('reconciles Helo broadcasts on their own queue', async function () {
+    const registration = registrationFor('email-analytics-helo-broadcast-reconcile');
+
+    assert.deepEqual(registration.args[2], {
+      queue: 'email-analytics-helo-broadcast-reconcile',
+      concurrency: 2,
+    });
+    await handlerFor('email-analytics-helo-broadcast-reconcile')({});
+    sinon.assert.calledOnceWithExactly(broadcastReconciler.reconcile);
   });
 
   it('registers tinybird-sync on its own queue, one pass at a time', function () {

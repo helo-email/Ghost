@@ -6,6 +6,7 @@ import type { ConfigInstance } from '../../../shared/config/loader';
 import type { GhostMetrics } from '@tryghost/metrics';
 import { EmailAnalyticsServiceWrapper } from './email-analytics-service-wrapper';
 import { EmailAnalyticsPipeline } from './email-analytics-pipeline';
+import { HeloBroadcastReconciler } from './helo-broadcast-reconciler';
 import type { BatchEventProcessor } from './batch-event-processor';
 import type { CursorSeed, JobNames } from './email-analytics-service';
 // @ts-expect-error This module lacks type definitions.
@@ -48,11 +49,12 @@ const AUTOMATION_MESSAGE_ID_COLUMNS: Readonly<Record<EmailProviderName, string>>
   helo: 'helo_message_id',
 };
 
-type AnalyticsProvider = Pick<EmailProvider, 'name' | 'events' | 'capabilities'>;
+type AnalyticsProvider = Pick<EmailProvider, 'name' | 'events' | 'capabilities' | 'batchOutcomes'>;
 
 let newsletters: EmailAnalyticsPipeline | undefined;
 let automations: EmailAnalyticsPipeline | undefined;
 let gifts: EmailAnalyticsPipeline | undefined;
+let broadcastReconciler: HeloBroadcastReconciler | undefined;
 
 export function getNewsletters(): EmailAnalyticsPipeline {
   assert(newsletters, 'Newsletter email analytics should be initialized');
@@ -67,6 +69,11 @@ export function getAutomations(): EmailAnalyticsPipeline {
 export function getGifts(): EmailAnalyticsPipeline {
   assert(gifts, 'Gift email analytics should be initialized');
   return gifts;
+}
+
+export function getBroadcastReconciler(): HeloBroadcastReconciler {
+  assert(broadcastReconciler, 'Helo broadcast reconciliation should be initialized');
+  return broadcastReconciler;
 }
 
 /**
@@ -115,6 +122,7 @@ function registerShutdownTasks(ghostServer: ShutdownRegistry | undefined) {
     ['newsletters', newsletters],
     ['automations', automations],
     ['gifts', gifts],
+    ['Helo broadcasts', broadcastReconciler],
   ] as const) {
     ghostServer.registerPreStopTask(
       () => wrapper?.onPreStop(),
@@ -167,7 +175,7 @@ export const init = ({
   if (newsletters) {
     // An in-process restart (test harness) keeps these instances but boots a
     // new server, whose stop must signal them and whose start re-arms them.
-    for (const wrapper of [newsletters, automations, gifts]) {
+    for (const wrapper of [newsletters, automations, gifts, broadcastReconciler]) {
       wrapper?.onStart();
     }
     registerShutdownTasks(ghostServer);
@@ -322,6 +330,23 @@ export const init = ({
     }),
     // Gift events are matched by message id, which no two providers share
     createEventProcessor: () => new GiftEmailAnalyticsBatchProcessor({ giftDeliveryService }),
+  });
+
+  // Helo's batches are reconciled while Ghost can read from Helo, as the active provider or one
+  // still draining
+  const heloProvider = [emailProviders.active, ...emailProviders.others].find(
+    (provider) => provider.name === 'helo',
+  );
+  broadcastReconciler = new HeloBroadcastReconciler({
+    knex: db.knex,
+    getBatchOutcomes: () => heloProvider?.batchOutcomes ?? null,
+    eventProcessor: new NewsletterEmailAnalyticsBatchProcessor({
+      config,
+      emailEventProcessor: newsletterEmailEventProcessor,
+      prometheusClient,
+      queries,
+    }),
+    logging,
   });
 
   registerShutdownTasks(ghostServer);

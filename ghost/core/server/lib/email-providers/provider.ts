@@ -1,3 +1,4 @@
+import type { BatchOutcomeSource } from './batch-outcomes';
 import type { EmailEventSource } from './events';
 import type { EmailSender } from './sending';
 import type { SuppressionGateway, SuppressionReason } from './suppressions';
@@ -29,4 +30,6 @@ export type EmailProviderCapabilities = {
 export type EmailProvider = EmailSender & {
   readonly events: EmailEventSource;
   readonly suppressions: SuppressionGateway;
+  /** Set by a provider that reports some failures only on the batch, such as Helo */
+  readonly batchOutcomes?: BatchOutcomeSource;
 };

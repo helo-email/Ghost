@@ -239,6 +239,10 @@ class EmailService {
     // make sure recurring background analytics jobs are running once we have emails
     try {
       await this.#emailAnalyticsJobs.scheduleRecurringNewslettersJob(true);
+      // Helo reports some failures only on the finished broadcast, which a job reads
+      if (this.#sendingService.getProviderName() === 'helo') {
+        await this.#emailAnalyticsJobs.scheduleRecurringHeloReconcileJob(true);
+      }
     } catch (e) {
       logging.error(e);
     }
