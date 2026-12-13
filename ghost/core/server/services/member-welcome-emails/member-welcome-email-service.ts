@@ -754,6 +754,8 @@ export class MemberWelcomeEmailService {
     }
 
     const { replacementDefinitions } = rendered;
+    // Read in the tick the send starts, so it names the provider that sends
+    const provider = this.#emailProvider.name;
     const results = await this.#emailProvider.sendMessages({
       stream: 'automations',
       subject: rendered.subject,
@@ -779,10 +781,7 @@ export class MemberWelcomeEmailService {
     return new Map(
       [...results].map(([stepId, result]): [string, AutomationEmailSendResult] =>
         result.status === 'accepted'
-          ? [
-              stepId,
-              { sent: true, messageId: result.messageId, provider: this.#emailProvider.name },
-            ]
+          ? [stepId, { sent: true, messageId: result.messageId, provider }]
           : [stepId, { sent: false, error: result.error }],
       ),
     );

@@ -44,6 +44,12 @@ function createServicesHarness({ rescheduleOnBoot = true } = {}) {
   const automations = sinon.stub();
   const reschedule = sinon.stub().resolves();
   const jobsService = { start };
+  const mailgunProvider = { name: 'mailgun' };
+  const heloProvider = { name: 'helo' };
+  const emailProvider = {
+    init: async () => {},
+    service: { current: () => heloProvider, all: [mailgunProvider, heloProvider] },
+  };
   const genericService = {
     init: async () => {},
     listen() {},
@@ -85,6 +91,7 @@ function createServicesHarness({ rescheduleOnBoot = true } = {}) {
         init: analytics,
       },
       './server/services/email-service': { init: email, service: {} },
+      './server/services/email-provider': { default: emailProvider },
       './server/services/email-service/tracking': { emailTracking: () => ({}) },
       './server/services/email-suppression-list': emailSuppressionList,
       './server/services/donations': { default: { init: donations } },
@@ -133,6 +140,7 @@ function createServicesHarness({ rescheduleOnBoot = true } = {}) {
     mentions,
     recommendations,
     analytics,
+    emailProvider,
     emailSuppressionList,
     media,
     tagsPublic,
@@ -184,6 +192,15 @@ it('passes the eager email suppression list to email analytics before calling it
   assert.equal(boot.analytics.firstCall.args[0].emailSuppressionList, boot.emailSuppressionList);
   sinon.assert.calledOnce(boot.emailSuppressionList.init);
   sinon.assert.callOrder(boot.analytics, boot.emailSuppressionList.init);
+});
+
+it('has email analytics read the provider Ghost sends with at boot, and drain the others', async function () {
+  const boot = createServicesHarness();
+  await boot.initServices();
+
+  const { emailProviders } = boot.analytics.firstCall.args[0];
+  assert.equal(emailProviders.active, boot.emailProvider.service.current());
+  assert.deepEqual(emailProviders.others, [boot.emailProvider.service.all[0]]);
 });
 
 it('passes email analytics the metrics instance from the site dependencies', async function () {

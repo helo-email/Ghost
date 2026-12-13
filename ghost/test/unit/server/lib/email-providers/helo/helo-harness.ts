@@ -7,13 +7,8 @@ import {
   type ActivityEvent,
   type HeloConfig,
 } from '../../../../../../core/server/lib/email-providers/helo/helo-api';
-import { createHeloEventSource } from '../../../../../../core/server/lib/email-providers/helo/helo-event-source';
-import { createHeloSender } from '../../../../../../core/server/lib/email-providers/helo/helo-sender';
-import { createHeloSuppressionGateway } from '../../../../../../core/server/lib/email-providers/helo/helo-suppression-gateway';
-import type {
-  EmailProvider,
-  EmailStream,
-} from '../../../../../../core/server/lib/email-providers/provider';
+import { createHeloEmailProvider } from '../../../../../../core/server/lib/email-providers/helo/helo-email-provider';
+import type { EmailStream } from '../../../../../../core/server/lib/email-providers/provider';
 import { recipientVerificationError } from '../../../../../../core/server/services/email-service/recipient-accounting';
 import type {
   Delivery,
@@ -131,13 +126,11 @@ export function createHeloHarness({
     logging: { error: (err: unknown) => loggedErrors.push(err) },
     metrics: { metric: async () => null },
   });
-  const sender = createHeloSender({
+  const provider = createHeloEmailProvider({
     api,
     config: { get: (key) => (key === 'bulkEmail:batchSize' ? batchSize : undefined) },
     recipientVerificationError,
   });
-  const events = createHeloEventSource({ api });
-  const suppressionGateway = createHeloSuppressionGateway({ api });
 
   const deliveries: Delivery[] = [];
   const requests: SendRequest[] = [];
@@ -390,7 +383,7 @@ export function createHeloHarness({
   }
 
   return {
-    provider: { ...sender, events, suppressions: suppressionGateway } satisfies EmailProvider,
+    provider,
     suppress: (email, reason = 'bounce') => {
       const mailTypes: MailType[] =
         reason === 'unsubscribe' ? ['broadcast'] : ['broadcast', 'transactional'];

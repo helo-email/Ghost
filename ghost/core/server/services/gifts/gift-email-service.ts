@@ -390,6 +390,8 @@ export class GiftEmailService {
       return { emailProvider: null, providerMessageId: null };
     }
 
+    // Read in the tick the send starts, so it names the provider that sends
+    const emailProvider = this.emailProvider.name;
     const { messageId } = await this.emailProvider.sendSingle({
       stream: 'gifts',
       to: recipientEmail,
@@ -400,6 +402,6 @@ export class GiftEmailService {
       plaintext: text,
     });
 
-    return { emailProvider: this.emailProvider.name, providerMessageId: messageId };
+    return { emailProvider, providerMessageId: messageId };
   }
 }
