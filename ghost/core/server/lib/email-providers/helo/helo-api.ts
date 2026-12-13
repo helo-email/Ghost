@@ -6,7 +6,14 @@ import { EmailProviderError, type EmailProviderFailure } from '../errors';
 import type { EmailStream } from '../provider';
 
 /** The SDK's types the other Helo files use, so this file stays the only one importing the SDK */
-export type { MailAddress, SendBroadcastRequest, SendMessageRequest } from '@helo-email/sdk';
+export type {
+  ActivityEvent,
+  EventType,
+  MailAddress,
+  PaginatedEventsResponse,
+  SendBroadcastRequest,
+  SendMessageRequest,
+} from '@helo-email/sdk';
 export type HeloClient = Helo;
 
 /** Where and how to reach one Helo channel */

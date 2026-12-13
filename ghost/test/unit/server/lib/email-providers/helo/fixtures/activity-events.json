@@ -1,0 +1,128 @@
+{
+  "captured": {
+    "newsletterDelivered": {
+      "eventId": "5b203a25-7290-53f9-a3bb-4939941e7775",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7c2d-8677-27f0187a9d91",
+      "timestamp": "2026-12-13T04:12:28.922Z",
+      "mailType": "broadcast",
+      "eventType": "delivered",
+      "recipients": ["member@example.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {"response": "250 2.0.0 OK  1797135148 - gsmtp"}
+    },
+    "newsletterOpened": {
+      "eventId": "d5aecde2-75bd-4182-89bc-466af762968e",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7c2d-8677-27f0187a9d91",
+      "timestamp": "2026-12-13T04:12:48.981Z",
+      "mailType": "broadcast",
+      "eventType": "opened",
+      "recipients": ["member@example.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {"ip": ""}
+    },
+    "newsletterSimulatedHardBounce": {
+      "eventId": "b9526d93-f2a6-45f4-b995-2947c0bba3c6",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7bb8-b118-f1fe901f2642",
+      "timestamp": "2026-12-13T04:12:32.879Z",
+      "mailType": "broadcast",
+      "eventType": "bounced",
+      "recipients": ["hard@bounce-test.helohq.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {"type": "Hard", "subType": "General", "code": "simulated bounce"}
+    },
+    "automationDelivered": {
+      "eventId": "6f6385e2-9254-568b-a234-ff684ca79bb8",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-f55b-7731-abc0-8528d5c31b24",
+      "timestamp": "2026-12-13T04:13:22.687Z",
+      "mailType": "broadcast",
+      "eventType": "delivered",
+      "recipients": ["member@example.com"],
+      "subject": "Welcome",
+      "tags": ["automation-email"],
+      "metadata": {},
+      "details": {"response": "250 2.0.0 OK  1797135202 - gsmtp"}
+    },
+    "giftDelivered": {
+      "eventId": "0e6dbabf-481d-5f47-a61d-8f37b5d0f27e",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-f6ba-7dcf-b118-8e81c84efaf9",
+      "timestamp": "2026-12-13T04:13:23.044Z",
+      "mailType": "transactional",
+      "eventType": "delivered",
+      "recipients": ["member@example.com"],
+      "subject": "A gift for you",
+      "tags": ["gift-delivery"],
+      "metadata": {},
+      "details": {"response": "250 2.0.0 OK  1797135203 - gsmtp"}
+    }
+  },
+  "constructed": {
+    "newsletterHardBounce": {
+      "eventId": "7c1e0f4a-1b2c-5d3e-8f40-000000000001",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7000-8000-000000000001",
+      "timestamp": "2026-12-13T04:12:33.120Z",
+      "mailType": "broadcast",
+      "eventType": "bounced",
+      "recipients": ["jane@example.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {
+        "type": "Hard",
+        "subType": "General",
+        "action": "failed",
+        "code": "smtp; 550 5.1.1 <jane@example.com>... User unknown"
+      }
+    },
+    "newsletterSimulatedSoftBounce": {
+      "eventId": "7c1e0f4a-1b2c-5d3e-8f40-000000000002",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7000-8000-000000000002",
+      "timestamp": "2026-12-13T04:12:33.500Z",
+      "mailType": "broadcast",
+      "eventType": "bounced",
+      "recipients": ["soft@bounce-test.helohq.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {"type": "Soft", "subType": "MailboxFull", "code": "simulated bounce"}
+    },
+    "newsletterSuppressedBounce": {
+      "eventId": "7c1e0f4a-1b2c-5d3e-8f40-000000000003",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7000-8000-000000000003",
+      "timestamp": "2026-12-13T04:12:34.000Z",
+      "mailType": "broadcast",
+      "eventType": "bounced",
+      "recipients": ["hard+suppressed@bounce-test.helohq.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {"type": "Hard", "subType": "Suppressed", "code": "simulated bounce"}
+    },
+    "newsletterComplained": {
+      "eventId": "7c1e0f4a-1b2c-5d3e-8f40-000000000004",
+      "channelId": "0b6c1d52-0000-4000-8000-000000000001",
+      "messageId": "01a26d9a-20e4-7c2d-8677-27f0187a9d91",
+      "timestamp": "2026-12-13T04:20:00.000Z",
+      "mailType": "broadcast",
+      "eventType": "complained",
+      "recipients": ["member@example.com"],
+      "subject": "Capture Capture",
+      "tags": ["bulk-email", "ghost-email-capture-email-1"],
+      "metadata": {"ghost_batch_id": "capture-batch-1", "ghost_email_id": "capture-email-1"},
+      "details": {"reason": "abuse"}
+    }
+  }
+}

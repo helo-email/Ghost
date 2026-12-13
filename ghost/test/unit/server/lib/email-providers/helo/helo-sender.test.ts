@@ -22,7 +22,7 @@ import {
 import { HELO_CHANNEL_ID, createHeloHarness, type HeloHarness } from './helo-harness';
 
 /** The parts of a provider the Helo sender doesn't have yet, whose contract tests are skipped */
-const NOT_BUILT = ['events', 'suppressions'];
+const NOT_BUILT = ['suppressions'];
 
 const SEND_OPTIONS = { openTrackingEnabled: false, clickTrackingEnabled: false };
 

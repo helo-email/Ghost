@@ -4,15 +4,21 @@ import type { EmailProviderFailure } from '../../../../../../core/server/lib/ema
 import {
   HELO_STREAM_TAGS,
   createHeloApi,
+  type ActivityEvent,
   type HeloConfig,
 } from '../../../../../../core/server/lib/email-providers/helo/helo-api';
+import { createHeloEventSource } from '../../../../../../core/server/lib/email-providers/helo/helo-event-source';
 import { createHeloSender } from '../../../../../../core/server/lib/email-providers/helo/helo-sender';
 import type {
   EmailProvider,
   EmailStream,
 } from '../../../../../../core/server/lib/email-providers/provider';
 import { recipientVerificationError } from '../../../../../../core/server/services/email-service/recipient-accounting';
-import type { Delivery, ProviderHarness } from '../../../../../utils/email-provider-contract';
+import type {
+  Delivery,
+  ProviderHarness,
+  PublishedEvent,
+} from '../../../../../utils/email-provider-contract';
 
 export const HELO_API = 'https://api.helo.test';
 export const HELO_CHANNEL_ID = '0b6c1d52-0000-4000-8000-000000000001';
@@ -39,6 +45,9 @@ type SingleMessage = {
   headers?: Record<string, string>;
 };
 type Reply = nock.ReplyFnResult;
+
+/** An event as Helo's activity API returns it */
+export type HeloActivityEvent = ActivityEvent;
 
 export type SendRequest = {
   readonly path: string;
@@ -71,14 +80,19 @@ export type HeloHarness = ProviderHarness & {
   channelReads(): number;
   /** Every send request, as Helo received it */
   sendRequests(): ReadonlyArray<SendRequest>;
+  /** Makes these events, as Helo writes them, available from the activity API */
+  publishHeloEvents(events: ReadonlyArray<HeloActivityEvent>): void;
+  /** The query of every request for events */
+  eventRequests(): ReadonlyArray<URLSearchParams>;
 };
 
 /**
  * Stands in for Helo's API with nock, so the sender makes real requests through Helo's SDK. It
  * behaves as Helo does where Ghost depends on it: `simple` templating replaces a `{{ key }}`
  * placeholder only when the message's data has the key, once and without escaping; a delegated
- * channel refuses a message without one https List-Unsubscribe URL; and an idempotency key
- * replays its first answer for the same body and answers 409 for another.
+ * channel refuses a message without one https List-Unsubscribe URL; an idempotency key
+ * replays its first answer for the same body and answers 409 for another; and the activity API
+ * pages events newest first, as helo-activity does.
  */
 export function createHeloHarness({
   configured,
@@ -105,6 +119,7 @@ export function createHeloHarness({
     config: { get: (key) => (key === 'bulkEmail:batchSize' ? batchSize : undefined) },
     recipientVerificationError,
   });
+  const events = createHeloEventSource({ api });
 
   const deliveries: Delivery[] = [];
   const requests: SendRequest[] = [];
@@ -114,10 +129,21 @@ export function createHeloHarness({
   let channelReads = 0;
   let sendFailure: { failure: EmailProviderFailure; after: number } | null = null;
   const suppressed = new Set<string>();
+  const published: HeloActivityEvent[] = [];
+  const eventRequests: URLSearchParams[] = [];
 
   // A request no interceptor below matches fails instead of reaching Helo
   nock.disableNetConnect();
   const scope = nock(HELO_API).persist();
+
+  scope
+    .get('/activity/events')
+    .query(true)
+    .reply((uri) => {
+      const query = new URL(uri, HELO_API).searchParams;
+      eventRequests.push(query);
+      return listEvents(published, query);
+    });
 
   scope
     .get('/channels')
@@ -279,8 +305,8 @@ export function createHeloHarness({
   }
 
   return {
-    // The Helo tests skip the contract tests for events and suppressions, which aren't built yet
-    provider: sender as unknown as EmailProvider,
+    // The Helo tests skip the contract tests for suppressions, which aren't built yet
+    provider: { ...sender, events } as unknown as EmailProvider,
     suppress: (email) => {
       suppressed.add(email);
     },
@@ -300,9 +326,13 @@ export function createHeloHarness({
     failNextSuppressionRequest: () => {
       throw new Error('Helo suppressions are not built yet');
     },
-    publishEvents: () => {
-      throw new Error('Helo events are not built yet');
+    publishEvents: (providerEvents) => {
+      published.push(...providerEvents.map(toHeloEvent));
     },
+    publishHeloEvents: (heloEvents) => {
+      published.push(...heloEvents);
+    },
+    eventRequests: () => eventRequests,
     close: async () => {
       nock.cleanAll();
       nock.enableNetConnect();
@@ -359,4 +389,95 @@ function deliver(
 
 function formatAddress({ email, name }: MailAddress): string {
   return name ? `${name} <${email}>` : email;
+}
+
+/**
+ * `GET /activity/events` as helo-activity answers it: the channel's events carrying every tag
+ * given, sorted newest first on timestamp then event id, with a cursor after the last event of a
+ * page whenever the page holds fewer than all matching events. The old `after` is refused.
+ */
+function listEvents(published: ReadonlyArray<HeloActivityEvent>, query: URLSearchParams): Reply {
+  if (query.has('after')) {
+    return problem(400, 'validation_failed');
+  }
+  const list = (name: string) => query.get(name)?.split(',') ?? null;
+  const tags = list('tags');
+  const eventTypes = list('eventTypes');
+  const startDate = query.get('startDate');
+  const endDate = query.get('endDate');
+  const limit = Number(query.get('limit') ?? 50);
+
+  const matching = published
+    .filter(
+      (event) =>
+        (!query.get('channelId') || event.channelId === query.get('channelId')) &&
+        (!tags || tags.every((tag) => event.tags?.includes(tag))) &&
+        (!eventTypes || eventTypes.includes(event.eventType)) &&
+        (!startDate || Date.parse(event.timestamp) >= Date.parse(startDate)) &&
+        (!endDate || Date.parse(event.timestamp) <= Date.parse(endDate)),
+    )
+    .toSorted(newestFirst);
+
+  const cursor = query.get('cursor');
+  const after: [number, string] | null = cursor
+    ? JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+    : null;
+  const remaining = after
+    ? matching.filter((event) => newestFirst(event, sortKey(after)) > 0)
+    : matching;
+  const results = remaining.slice(0, limit);
+  const last = results.at(-1);
+
+  return [
+    200,
+    {
+      totalCount: matching.length,
+      ...(last && results.length < matching.length
+        ? {
+            cursor: Buffer.from(
+              JSON.stringify([Date.parse(last.timestamp), last.eventId]),
+            ).toString('base64url'),
+            after: Date.parse(last.timestamp),
+          }
+        : {}),
+      results,
+    },
+  ];
+}
+
+function sortKey([timestamp, eventId]: [number, string]): Pick<
+  HeloActivityEvent,
+  'timestamp' | 'eventId'
+> {
+  return { timestamp: new Date(timestamp).toISOString(), eventId };
+}
+
+function newestFirst(
+  a: Pick<HeloActivityEvent, 'timestamp' | 'eventId'>,
+  b: Pick<HeloActivityEvent, 'timestamp' | 'eventId'>,
+): number {
+  return Date.parse(b.timestamp) - Date.parse(a.timestamp) || b.eventId.localeCompare(a.eventId);
+}
+
+/** A contract test's event as Helo would write it */
+function toHeloEvent(event: PublishedEvent): HeloActivityEvent {
+  return {
+    eventId: event.id,
+    messageId: event.providerId ?? crypto.randomUUID(),
+    channelId: HELO_CHANNEL_ID,
+    mailType: event.stream === 'gifts' ? 'transactional' : 'broadcast',
+    eventType: event.type === 'failed' ? 'bounced' : event.type,
+    timestamp: event.timestamp.toISOString(),
+    subject: 'A subject',
+    recipients: [event.recipientEmail],
+    tags: [HELO_STREAM_TAGS[event.stream]],
+    metadata: event.emailId ? { ghost_email_id: event.emailId } : {},
+    details: event.error
+      ? {
+          type: event.severity === 'permanent' ? 'Hard' : 'Soft',
+          subType: event.suppressed ? 'Suppressed' : 'General',
+          code: event.error.message,
+        }
+      : {},
+  };
 }
