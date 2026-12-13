@@ -36,6 +36,8 @@ const stepStates = {
   'member label removed': { state: 'exited', label: 'Label removed' },
   // The server also uses this status for a missing member.
   'member unsubscribed': { state: 'exited', label: 'Unsubscribed' },
+  // The email provider refused to send to the address, e.g. after a bounce or complaint.
+  'recipient suppressed': { state: 'exited', label: 'Email suppressed' },
 } as const satisfies Record<Step['status'], { state: HistoryCardState; label: string }>;
 
 function stepContent(step: Step, state: (typeof stepStates)[Step['status']]['state']) {

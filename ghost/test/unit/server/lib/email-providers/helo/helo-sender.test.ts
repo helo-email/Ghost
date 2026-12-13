@@ -172,6 +172,7 @@ describe('Helo sender', function () {
       assert.equal(suppressed?.status, 'failed');
       assert.equal(suppressed.error.providerCode, 'recipients_suppressed');
       assert.equal(suppressed.error.failure, 'permanent');
+      assert.equal(suppressed.error.recipientSuppressed, true);
       assert.equal(results.get(`step-${ADA.uuid}`)?.status, 'accepted');
       assert.deepEqual(
         deliveries().map(({ to }) => to),

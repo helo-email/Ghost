@@ -321,6 +321,7 @@ describe('Automation run history API', function () {
     ['member changed status', 'exited_early', false],
     ['member changed tier', 'exited_early', false],
     ['member unsubscribed', 'exited_early', false],
+    ['recipient suppressed', 'exited_early', false],
   ])(
     'classifies %s history and preserves raw step states',
     async function (stepStatus, status, failed) {

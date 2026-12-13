@@ -2773,6 +2773,7 @@ const schema = {
             'member changed tier',
             'member label removed',
             'member unsubscribed',
+            'recipient suppressed',
           ],
         ],
       },

@@ -4,7 +4,10 @@ import sinon from 'sinon';
 import logging from '@tryghost/logging';
 
 import { poll } from '../../../../../core/server/services/automations/poll';
-import { EmailProviderError } from '../../../../../core/server/lib/email-providers/errors';
+import {
+  EmailProviderError,
+  RECIPIENTS_SUPPRESSED,
+} from '../../../../../core/server/lib/email-providers/errors';
 import type { AutomationStepToRun } from '../../../../../core/server/services/automations/automations-repository';
 // @ts-expect-error Models currently lack type definitions.
 import { Member } from '../../../../../core/server/models';
@@ -1448,6 +1451,69 @@ describe('automations poll', function () {
         automationsApi.finishStepAndEnqueueNext.getCalls().map((call) => call.args[0].id),
         ['s2'],
       );
+      assert.deepEqual(
+        automationsApi.retryStep.getCalls().map((call) => call.args[0].id),
+        ['s1'],
+      );
+    });
+
+    it('ends a step whose recipient the provider suppresses, without retrying it', async function () {
+      const steps = [buildSendStep('s1', 'revision-a'), buildSendStep('s2', 'revision-a')];
+      automationsApi.fetchAndLockSteps.resolves({ steps, nextStepReadyAt: null });
+      const error = new EmailProviderError({
+        provider: 'helo',
+        failure: 'permanent',
+        message: 'All recipients are suppressed',
+        statusCode: 422,
+        providerCode: RECIPIENTS_SUPPRESSED,
+      });
+      memberWelcomeEmailService.sendAutomationEmailBatch.callsFake(async (batch) => {
+        const results = await sendWithMessageIds(batch);
+        results.set('s1', { sent: false, error });
+        return results;
+      });
+      const logError = sinon.stub(logging, 'error');
+      const logInfo = sinon.stub(logging, 'info');
+
+      await poll(options);
+
+      sinon.assert.calledOnceWithExactly(
+        automationsApi.markStepTerminal,
+        steps[0],
+        'recipient suppressed',
+      );
+      sinon.assert.notCalled(automationsApi.retryStep);
+      sinon.assert.notCalled(logError);
+      sinon.assert.calledWith(
+        logInfo,
+        { system: { event: 'automations.poll.recipient_suppressed', step_id: 's1' } },
+        sinon.match.string,
+      );
+      assert.deepEqual(
+        automationsApi.finishStepAndEnqueueNext.getCalls().map((call) => call.args[0].id),
+        ['s2'],
+      );
+    });
+
+    it('retries a step after any other permanent failure, which may be a fixable misconfiguration', async function () {
+      const steps = [buildSendStep('s1', 'revision-a')];
+      automationsApi.fetchAndLockSteps.resolves({ steps, nextStepReadyAt: null });
+      const error = new EmailProviderError({
+        provider: 'helo',
+        failure: 'permanent',
+        message: 'Invalid API key',
+        statusCode: 401,
+        providerCode: 'unauthorized',
+      });
+      memberWelcomeEmailService.sendAutomationEmailBatch.callsFake(async (batch) => {
+        const results = await sendWithMessageIds(batch);
+        results.set('s1', { sent: false, error });
+        return results;
+      });
+
+      await poll(options);
+
+      sinon.assert.notCalled(automationsApi.markStepTerminal);
       assert.deepEqual(
         automationsApi.retryStep.getCalls().map((call) => call.args[0].id),
         ['s1'],

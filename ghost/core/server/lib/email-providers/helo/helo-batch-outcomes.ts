@@ -1,6 +1,7 @@
 import type { BatchOutcome, BatchOutcomeSource, BatchRecipientFailure } from '../batch-outcomes';
 import { EmailProviderError } from '../errors';
-import { RECIPIENTS_SUPPRESSED, type HeloApi } from './helo-api';
+import { RECIPIENTS_SUPPRESSED } from '../errors';
+import type { HeloApi } from './helo-api';
 
 /** Helo's failure and suppression lists take any page size; this matches its event pages */
 const PAGE_LIMIT = 500;

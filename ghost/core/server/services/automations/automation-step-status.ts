@@ -6,6 +6,7 @@ export const AUTOMATION_STEP_TERMINAL_STATUSES = [
   'member changed tier',
   'member label removed',
   'member unsubscribed',
+  'recipient suppressed',
 ] as const;
 
 export type AutomationStepTerminalStatus = (typeof AUTOMATION_STEP_TERMINAL_STATUSES)[number];

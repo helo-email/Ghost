@@ -67,6 +67,8 @@ type EmailSendResult = { emailSend: EmailSend } & (
   | {
       sent: false;
       err: unknown;
+      /** The provider won't deliver to this recipient, so a retry can't succeed */
+      recipientSuppressed?: boolean;
     }
   | {
       sent: true;
@@ -528,7 +530,28 @@ const recordEmailSent = async (
 };
 
 /**
- * If an email sent successfully, record that. If the email didn't succeed, mark the step failed.
+ * The provider won't deliver to this recipient, so no retry can succeed. Ends the step, which
+ * ends the run as `member unsubscribed` does: every later email would go to the same address.
+ */
+const markRecipientSuppressed = async (
+  automationsApi: PollOptions['automationsApi'],
+  step: AutomationStepToRun,
+): Promise<void> => {
+  await automationsApi.markStepTerminal(step, 'recipient suppressed');
+  logging.info(
+    {
+      system: {
+        event: 'automations.poll.recipient_suppressed',
+        step_id: step.id,
+      },
+    },
+    `[AUTOMATIONS] Step ${step.id} ended: the email provider suppresses its recipient`,
+  );
+};
+
+/**
+ * If an email sent successfully, record that. If the provider suppresses its recipient, end the
+ * step. Otherwise schedule a retry, or mark the step failed after the last attempt.
  *
  * Returns the next time we should poll for this step.
  */
@@ -540,6 +563,9 @@ const settleEmailStep = async (
   if (emailSendResult.sent) {
     await recordEmailSent(automationsApi, emailSendResult.emailSend, emailSendResult.toRecord);
     return await finishStep(automationsApi, step);
+  } else if (emailSendResult.recipientSuppressed) {
+    await markRecipientSuppressed(automationsApi, step);
+    return null;
   } else {
     return await handleStepExecutionFailure({
       automationsApi,
@@ -618,7 +644,12 @@ const sendEmailBatch = async ({
     }
 
     if (!sendResult.sent) {
-      return { emailSend, sent: false, err: sendResult.error };
+      return {
+        emailSend,
+        sent: false,
+        err: sendResult.error,
+        recipientSuppressed: sendResult.error.recipientSuppressed,
+      };
     }
 
     return {

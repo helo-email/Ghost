@@ -2,7 +2,7 @@ import Helo, { ApiError } from '@helo-email/sdk';
 import type { SendBroadcastRequest, SendMessageRequest } from '@helo-email/sdk';
 import type { Logger } from '#foundation/logging';
 import type { Metrics } from '#foundation/metrics';
-import { EmailProviderError, type EmailProviderFailure } from '../errors';
+import { EmailProviderError, RECIPIENTS_SUPPRESSED, type EmailProviderFailure } from '../errors';
 import type { EmailStream } from '../provider';
 
 /** The SDK's types the other Helo files use, so this file stays the only one importing the SDK */
@@ -117,9 +117,6 @@ const SDK_RETRIES = 2;
  * down. With both, one batch could make 21 attempts.
  */
 const SEND = { retry: false };
-
-/** Helo's code for a send refused because every recipient is suppressed */
-export const RECIPIENTS_SUPPRESSED = 'recipients_suppressed';
 
 /**
  * Tags as Helo takes them: other characters become `-`, and duplicates and any past the fifth are

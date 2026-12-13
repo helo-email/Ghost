@@ -632,6 +632,7 @@ function getRunHistoryStatus(steps: AutomationRunHistoryStep[]): AutomationRunHi
       case 'member changed tier':
       case 'member label removed':
       case 'member unsubscribed':
+      case 'recipient suppressed':
         if (status !== 'in_progress') {
           status = 'exited_early';
         }

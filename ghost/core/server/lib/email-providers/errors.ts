@@ -2,6 +2,13 @@ import errors from '@tryghost/errors';
 import type { EmailProviderName } from './provider';
 
 /**
+ * The `providerCode` of a send refused because every recipient is suppressed: the provider won't
+ * deliver to the address, after a bounce, a complaint or an unsubscribe. Helo answers a
+ * one-recipient send this way; Mailgun accepts it and reports the suppression later as an event.
+ */
+export const RECIPIENTS_SUPPRESSED = 'recipients_suppressed';
+
+/**
  * `transient`: the provider accepted nothing, and the same request may succeed later.
  * `permanent`: the provider accepted nothing, and the same request will fail again.
  * `outcome-unknown`: the provider may have accepted it, such as after a timeout.
@@ -53,5 +60,10 @@ export class EmailProviderError extends errors.EmailError {
     this.provider = provider;
     this.failure = failure;
     this.providerCode = providerCode;
+  }
+
+  /** The provider won't deliver to the recipient, so no retry of the same send can succeed */
+  get recipientSuppressed(): boolean {
+    return this.failure === 'permanent' && this.providerCode === RECIPIENTS_SUPPRESSED;
   }
 }

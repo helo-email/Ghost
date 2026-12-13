@@ -372,6 +372,7 @@ describe('Helo API', function () {
       assert.equal(error.failure, 'permanent');
       assert.equal(error.statusCode, 422);
       assert.equal(error.providerCode, 'recipients_suppressed');
+      assert.equal(error.recipientSuppressed, true);
       sinon.assert.notCalled(logging.error);
     });
 
@@ -381,8 +382,9 @@ describe('Helo API', function () {
         .post('/send/transactional')
         .reply(422, { status: 422, code: 'domain_unverified', detail: 'Unverified' });
 
-      await rejection(api.sendMessage('transactional', MESSAGE, {}));
+      const error = await rejection(api.sendMessage('transactional', MESSAGE, {}));
 
+      assert.equal(error.recipientSuppressed, false);
       sinon.assert.calledOnce(logging.error);
     });
   });
