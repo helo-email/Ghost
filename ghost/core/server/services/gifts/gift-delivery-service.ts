@@ -5,7 +5,7 @@ import type {
   GiftDeliveryOutcomeRecordResult,
   GiftDeliveryRepository,
 } from './gift-delivery-bookshelf-repository';
-import type { GiftDeliveryData } from './gift-delivery-schema';
+import type { GiftDeliveryData, GiftEmailAcceptance } from './gift-delivery-schema';
 import type { GiftCadence } from './gift-schema';
 import type { Gift } from './gift';
 import type { SignedFlushScheduler } from '../../adapters/scheduling/signed-flush-scheduler';
@@ -54,7 +54,7 @@ interface GiftEmailService {
     cadence: GiftCadence;
     duration: number;
     expiresAt: Date;
-  }): Promise<{ providerMessageId: string | null }>;
+  }): Promise<GiftEmailAcceptance>;
   sendDeliveryFailureNotification(data: {
     buyerEmail: string;
     recipientEmail: string;
@@ -114,6 +114,7 @@ export class GiftDeliveryService {
       scheduledAt,
       startedAt: null,
       emailSentAt: null,
+      emailProvider: null,
       emailProviderMessageId: null,
       outcome: 'unknown',
       outcomeAt: null,
@@ -302,7 +303,7 @@ export class GiftDeliveryService {
       return 'failed';
     }
 
-    let result: { providerMessageId: string | null };
+    let result: GiftEmailAcceptance;
     try {
       result = await this.deps.giftEmailService.sendGiftDelivery({
         recipientEmail: delivery.recipientEmail,
@@ -337,11 +338,7 @@ export class GiftDeliveryService {
     let persisted: boolean;
     let cancelledDuringSend = false;
     try {
-      persisted = await this.deps.giftDeliveryRepository.markSent(
-        delivery.id,
-        sentAt,
-        result.providerMessageId,
-      );
+      persisted = await this.deps.giftDeliveryRepository.markSent(delivery.id, sentAt, result);
     } catch (err) {
       logging.warn(
         {
@@ -353,11 +350,7 @@ export class GiftDeliveryService {
       );
 
       try {
-        persisted = await this.deps.giftDeliveryRepository.markSent(
-          delivery.id,
-          sentAt,
-          result.providerMessageId,
-        );
+        persisted = await this.deps.giftDeliveryRepository.markSent(delivery.id, sentAt, result);
       } catch (retryErr) {
         logging.error(
           {
@@ -388,7 +381,7 @@ export class GiftDeliveryService {
       cancelledDuringSend = await this.deps.giftDeliveryRepository.recordCancelledAcceptance(
         delivery.id,
         sentAt,
-        result.providerMessageId,
+        result,
       );
     }
 

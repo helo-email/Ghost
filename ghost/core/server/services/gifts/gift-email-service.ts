@@ -2,6 +2,7 @@ import { GiftEmailRenderer, Translate } from './gift-email-renderer';
 import { buildGiftManageUrl } from './gift-manage-link';
 import type { GiftRecipientNoticeData } from './email-templates/gift-buyer-notice';
 import type { GiftCadence } from './gift-schema';
+import type { GiftEmailAcceptance } from './gift-delivery-schema';
 import { Color } from '@tryghost/color-utils';
 import type { EmailSender } from '../../lib/email-providers/sending';
 import { GIFT_DELIVERY_EMAIL_TAG } from './constants';
@@ -86,7 +87,7 @@ type GiftSentConfirmationData = GiftDeliveryNoticeData;
 export class GiftEmailService {
   private readonly transactionalMailer: TransactionalMailer;
   private readonly config: Pick<ConfigInstance, 'get'>;
-  private readonly emailProvider: Pick<EmailSender, 'isConfigured' | 'sendSingle'>;
+  private readonly emailProvider: Pick<EmailSender, 'name' | 'isConfigured' | 'sendSingle'>;
   private readonly settingsCache: SettingsCache;
   private readonly urlUtils: UrlUtils;
   private readonly getFromAddress: () => string;
@@ -110,7 +111,7 @@ export class GiftEmailService {
   }: {
     config: Pick<ConfigInstance, 'get'>;
     transactionalMailer: TransactionalMailer;
-    emailProvider: Pick<EmailSender, 'isConfigured' | 'sendSingle'>;
+    emailProvider: Pick<EmailSender, 'name' | 'isConfigured' | 'sendSingle'>;
     settingsCache: SettingsCache;
     urlUtils: UrlUtils;
     getFromAddress: () => string;
@@ -336,7 +337,7 @@ export class GiftEmailService {
     cadence,
     duration,
     expiresAt,
-  }: GiftDeliverySendData): Promise<{ providerMessageId: string | null }> {
+  }: GiftDeliverySendData): Promise<GiftEmailAcceptance> {
     const siteDomain = this.siteDomain;
     const siteUrl = this.urlUtils.getSiteUrl();
     const siteTitle = this.settingsCache.get('title') ?? siteDomain;
@@ -386,7 +387,7 @@ export class GiftEmailService {
         disableTracking: true,
       });
 
-      return { providerMessageId: null };
+      return { emailProvider: null, providerMessageId: null };
     }
 
     const { messageId } = await this.emailProvider.sendSingle({
@@ -399,6 +400,6 @@ export class GiftEmailService {
       plaintext: text,
     });
 
-    return { providerMessageId: messageId };
+    return { emailProvider: this.emailProvider.name, providerMessageId: messageId };
   }
 }

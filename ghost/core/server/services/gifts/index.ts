@@ -19,7 +19,7 @@ export interface GiftServiceInitOptions {
   /** Decides the checkout a gift opens. */
   checkouts: Pick<CheckoutService, 'read'>;
   /** Sends gift deliveries when it is configured */
-  emailProvider: Pick<EmailSender, 'isConfigured' | 'sendSingle'>;
+  emailProvider: Pick<EmailSender, 'name' | 'isConfigured' | 'sendSingle'>;
 }
 
 // Constructed by init() at boot, once the database and scheduling adapter are ready.

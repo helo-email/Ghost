@@ -8,6 +8,7 @@ import type {
   GiftDeliveryData,
   GiftDeliveryOutcome,
   GiftDeliveryRow,
+  GiftEmailAcceptance,
 } from './gift-delivery-schema';
 import type { RepositoryTransactionOptions } from './gift-bookshelf-repository';
 
@@ -42,11 +43,11 @@ export interface GiftDeliveryRepository {
   ): Promise<RecoverableGiftDelivery[]>;
   findScheduledTimesForPurchasedGifts(now: Date): Promise<Date[]>;
   tryStartDelivery(id: string, now: Date, staleBefore: Date): Promise<GiftDeliveryData | null>;
-  markSent(id: string, sentAt: Date, providerMessageId: string | null): Promise<boolean>;
+  markSent(id: string, sentAt: Date, acceptance: GiftEmailAcceptance): Promise<boolean>;
   recordCancelledAcceptance(
     id: string,
     sentAt: Date,
-    providerMessageId: string | null,
+    acceptance: GiftEmailAcceptance,
   ): Promise<boolean>;
   markFailed(id: string): Promise<boolean>;
   markCancelled(id: string): Promise<boolean>;
@@ -245,10 +246,15 @@ export class GiftDeliveryBookshelfRepository implements GiftDeliveryRepository {
     return this.getById(id);
   }
 
-  async markSent(id: string, sentAt: Date, providerMessageId: string | null): Promise<boolean> {
+  async markSent(
+    id: string,
+    sentAt: Date,
+    { emailProvider, providerMessageId }: GiftEmailAcceptance,
+  ): Promise<boolean> {
     return this.updateState(id, 'sending', {
       status: 'sent',
       email_sent_at: toDatabaseDate(sentAt),
+      email_provider: emailProvider,
       email_provider_message_id: providerMessageId,
       started_at: null,
     });
@@ -259,10 +265,11 @@ export class GiftDeliveryBookshelfRepository implements GiftDeliveryRepository {
   async recordCancelledAcceptance(
     id: string,
     sentAt: Date,
-    providerMessageId: string | null,
+    { emailProvider, providerMessageId }: GiftEmailAcceptance,
   ): Promise<boolean> {
     return this.updateState(id, 'cancelled', {
       email_sent_at: toDatabaseDate(sentAt),
+      email_provider: emailProvider,
       email_provider_message_id: providerMessageId,
     });
   }

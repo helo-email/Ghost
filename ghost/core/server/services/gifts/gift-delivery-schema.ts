@@ -16,6 +16,8 @@ export const GiftDeliveryOutcomeSchema = z.enum([
   'permanent_failed',
 ]);
 
+export const GiftEmailProviderSchema = z.enum(['mailgun', 'helo']);
+
 export type GiftDeliveryStatus = z.infer<typeof GiftDeliveryStatusSchema>;
 export type GiftDeliveryOutcome = z.infer<typeof GiftDeliveryOutcomeSchema>;
 
@@ -27,6 +29,7 @@ export const DbGiftDelivery = z.object({
   scheduled_at: DbDate.nullable().default(null),
   started_at: DbDate.nullable().default(null),
   email_sent_at: DbDate.nullable().default(null),
+  email_provider: GiftEmailProviderSchema.nullable().default(null),
   email_provider_message_id: z.string().nullable().default(null),
   outcome: GiftDeliveryOutcomeSchema.default('unknown'),
   outcome_at: DbDate.nullable().default(null),
@@ -35,3 +38,12 @@ export const DbGiftDelivery = z.object({
 
 export type GiftDeliveryRow = z.output<typeof DbGiftDelivery>;
 export type GiftDeliveryData = CamelKeys<GiftDeliveryRow>;
+
+/**
+ * Who accepted a gift email. Both are null when no email provider is configured and the
+ * transactional mailer sent it, which reports no outcomes
+ */
+export type GiftEmailAcceptance = {
+  emailProvider: z.infer<typeof GiftEmailProviderSchema> | null;
+  providerMessageId: string | null;
+};

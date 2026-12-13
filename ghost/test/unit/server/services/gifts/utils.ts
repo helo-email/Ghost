@@ -37,6 +37,7 @@ export function buildGiftDelivery(overrides: Partial<GiftDeliveryData> = {}): Gi
     scheduledAt: null,
     startedAt: null,
     emailSentAt: null,
+    emailProvider: null,
     emailProviderMessageId: null,
     outcome: 'unknown',
     outcomeAt: null,

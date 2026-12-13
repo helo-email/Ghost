@@ -155,7 +155,13 @@ describe('GiftDeliveryBookshelfRepository (integration)', function () {
   it('does not complete a delivery that is not sending', async function () {
     const { delivery } = await createPendingEmailGift();
 
-    assert.equal(await deliveryRepository.markSent(delivery.id, new Date(), 'provider-1'), false);
+    assert.equal(
+      await deliveryRepository.markSent(delivery.id, new Date(), {
+        emailProvider: 'mailgun',
+        providerMessageId: 'provider-1',
+      }),
+      false,
+    );
     assert.equal((await deliveryRepository.getById(delivery.id))?.status, 'pending');
   });
 
@@ -168,25 +174,29 @@ describe('GiftDeliveryBookshelfRepository (integration)', function () {
     });
 
     assert.equal(
-      await deliveryRepository.recordCancelledAcceptance(
-        cancelled.delivery.id,
-        sentAt,
-        'provider-1',
-      ),
+      await deliveryRepository.recordCancelledAcceptance(cancelled.delivery.id, sentAt, {
+        emailProvider: 'helo',
+        providerMessageId: 'provider-1',
+      }),
       true,
     );
     assert.equal(
-      await deliveryRepository.recordCancelledAcceptance(sending.delivery.id, sentAt, 'provider-2'),
+      await deliveryRepository.recordCancelledAcceptance(sending.delivery.id, sentAt, {
+        emailProvider: 'helo',
+        providerMessageId: 'provider-2',
+      }),
       false,
     );
 
     const cancelledReloaded = await deliveryRepository.getById(cancelled.delivery.id);
     assert.equal(cancelledReloaded?.status, 'cancelled');
+    assert.equal(cancelledReloaded?.emailProvider, 'helo');
     assert.equal(cancelledReloaded?.emailProviderMessageId, 'provider-1');
     assert.equal(cancelledReloaded?.emailSentAt?.toISOString(), sentAt.toISOString());
 
     const sendingReloaded = await deliveryRepository.getById(sending.delivery.id);
     assert.equal(sendingReloaded?.status, 'sending');
+    assert.equal(sendingReloaded?.emailProvider, null);
     assert.equal(sendingReloaded?.emailProviderMessageId, null);
   });
 

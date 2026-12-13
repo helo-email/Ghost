@@ -107,6 +107,7 @@ describe('Gift delivery processing', function () {
     assert.equal(requestedReloaded.get('status'), 'sent');
     assert.equal(requestedReloaded.get('started_at'), null);
     assert.ok(requestedReloaded.get('email_sent_at'));
+    assert.equal(requestedReloaded.get('email_provider'), 'mailgun');
 
     const untouchedReloaded = await models.GiftDelivery.findOne(
       { gift_id: untouched.gift.id },
@@ -132,6 +133,7 @@ describe('Gift delivery processing', function () {
     sinon.assert.calledOnce(deliverySend);
     const reloaded = await models.GiftDelivery.findOne({ gift_id: gift.id }, { require: true });
     assert.equal(reloaded.get('status'), 'cancelled');
+    assert.equal(reloaded.get('email_provider'), 'mailgun');
     assert.equal(reloaded.get('email_provider_message_id'), 'provider-123');
     assert.ok(reloaded.get('email_sent_at'));
   });

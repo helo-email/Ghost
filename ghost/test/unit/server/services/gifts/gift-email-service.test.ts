@@ -520,7 +520,7 @@ describe('GiftEmailService', function () {
           expiresAt: new Date('2027-04-07'),
         });
 
-        assert.deepEqual(result, { providerMessageId: 'provider-123' });
+        assert.deepEqual(result, { emailProvider: 'mailgun', providerMessageId: 'provider-123' });
         sinon.assert.notCalled(transactionalMailer.send);
         const message = bulkMailer.sendSingle.firstCall.firstArg;
         sinon.assert.match(message, {
@@ -752,7 +752,7 @@ describe('GiftEmailService', function () {
         expiresAt: new Date('2027-04-07'),
       });
 
-      assert.deepEqual(result, { providerMessageId: null });
+      assert.deepEqual(result, { emailProvider: null, providerMessageId: null });
       sinon.assert.notCalled(bulkMailer.sendSingle);
       sinon.assert.calledOnceWithExactly(
         transactionalMailer.send,

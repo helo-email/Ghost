@@ -3030,6 +3030,14 @@ const schema = {
     scheduled_at: { type: 'dateTime', nullable: true },
     started_at: { type: 'dateTime', nullable: true },
     email_sent_at: { type: 'dateTime', nullable: true },
+    // The provider that sent the gift email. Null for gifts sent before it was recorded, all sent
+    // by Mailgun, and for gifts not sent yet
+    email_provider: {
+      type: 'string',
+      maxlength: 50,
+      nullable: true,
+      validations: { isIn: [['mailgun', 'helo']] },
+    },
     email_provider_message_id: { type: 'string', maxlength: 1000, nullable: true },
     outcome: {
       type: 'string',

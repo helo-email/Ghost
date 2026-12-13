@@ -66,7 +66,9 @@ describe('GiftDeliveryService', function () {
       create: sinon.stub().resolves(undefined),
     };
     giftEmailService = {
-      sendGiftDelivery: sinon.stub().resolves({ providerMessageId: 'provider-123' }),
+      sendGiftDelivery: sinon
+        .stub()
+        .resolves({ emailProvider: 'mailgun', providerMessageId: 'provider-123' }),
       sendDeliveryFailureNotification: sinon.stub().resolves(undefined),
       sendGiftSentConfirmation: sinon.stub().resolves(undefined),
     };
@@ -210,7 +212,7 @@ describe('GiftDeliveryService', function () {
         setImmediate(resolve);
       });
       inFlight -= 1;
-      return { providerMessageId: 'provider-123' };
+      return { emailProvider: 'mailgun', providerMessageId: 'provider-123' };
     });
     const service = createService();
 
@@ -250,7 +252,7 @@ describe('GiftDeliveryService', function () {
         setImmediate(resolve);
       });
       inFlight -= 1;
-      return { providerMessageId: 'provider-123' };
+      return { emailProvider: 'mailgun', providerMessageId: 'provider-123' };
     });
     const service = createService();
 
@@ -346,7 +348,7 @@ describe('GiftDeliveryService', function () {
       giftDeliveryRepository.markSent,
       'delivery_1',
       sinon.match.date,
-      'provider-123',
+      { emailProvider: 'mailgun', providerMessageId: 'provider-123' },
     );
     sinon.assert.calledOnceWithExactly(
       giftEmailService.sendGiftDelivery,
@@ -425,7 +427,7 @@ describe('GiftDeliveryService', function () {
   });
 
   it('records transport acceptance without a provider message ID', async function () {
-    giftEmailService.sendGiftDelivery.resolves({ providerMessageId: null });
+    giftEmailService.sendGiftDelivery.resolves({ emailProvider: null, providerMessageId: null });
     const service = createService();
 
     assert.equal(await service.send('delivery_1'), 'sent');
@@ -433,7 +435,7 @@ describe('GiftDeliveryService', function () {
       giftDeliveryRepository.markSent,
       'delivery_1',
       sinon.match.date,
-      null,
+      { emailProvider: null, providerMessageId: null },
     );
     sinon.assert.notCalled(giftEmailAnalytics.schedule);
   });
@@ -459,7 +461,7 @@ describe('GiftDeliveryService', function () {
       giftDeliveryRepository.recordCancelledAcceptance,
       'delivery_1',
       sinon.match.date,
-      'provider-123',
+      { emailProvider: 'mailgun', providerMessageId: 'provider-123' },
     );
     sinon.assert.calledOnce(giftEmailAnalytics.schedule);
     sinon.assert.notCalled(giftDeliveryRepository.markFailed);
@@ -499,7 +501,7 @@ describe('GiftDeliveryService', function () {
       giftDeliveryRepository.markSent,
       'delivery_1',
       sinon.match.date,
-      'provider-123',
+      { emailProvider: 'mailgun', providerMessageId: 'provider-123' },
     );
   });
 
