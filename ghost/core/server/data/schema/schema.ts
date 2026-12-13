@@ -2027,6 +2027,8 @@ const schema = {
     },
     mailgun_message_id: { type: 'string', maxlength: 255, nullable: true },
     helo_broadcast_id: { type: 'string', maxlength: 36, nullable: true },
+    // When Ghost read the Helo broadcast's failures and suppressions, or gave up waiting for it
+    helo_reconciled_at: { type: 'dateTime', nullable: true },
     fallback_sending_domain: { type: 'boolean', nullable: false, defaultTo: false },
     status: {
       type: 'string',
