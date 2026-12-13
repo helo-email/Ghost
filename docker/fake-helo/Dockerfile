@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+ARG NODE_VERSION=26.15.0
+FROM node:$NODE_VERSION-trixie-slim
+
+WORKDIR /home/ghost
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.mjs ./
+# pnpm reads patchedDependencies even for filtered installs.
+COPY patches patches
+# Keep dependency installation cached when source files change. All workspace
+# manifests are needed to resolve E2E's workspace references from the lockfile.
+COPY --parents ghost/package.json clients/*/package.json koenig/*/package.json tools/configs/*/package.json packages/**/package.json contracts/*/package.json framework/*/package.json e2e/package.json tools/scripts/package.json ./
+COPY tools/scripts/enforce-package-manager.ts tools/scripts/
+COPY .github/hooks .github/hooks
+RUN npm install -g corepack@0.36.0 && corepack enable
+# node_modules must live in the image, not link into a pnpm store outside it
+ENV pnpm_config_enable_global_virtual_store=false
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store,id=pnpm-store \
+    pnpm install --filter @tryghost/e2e --frozen-lockfile --prefer-offline
+
+# Use the same fake API, unsubscribe proxy and forwarding code as browser E2E tests.
+COPY e2e/tsconfig.json e2e/tsconfig.json
+COPY e2e/helpers/services/fake-server.ts e2e/helpers/services/fake-server.ts
+COPY e2e/helpers/services/helo/fake-helo-server.ts e2e/helpers/services/helo/fake-helo-server.ts
+COPY --chmod=755 docker/fake-helo/entrypoint.sh /usr/local/bin/fake-helo
+WORKDIR /home/ghost/e2e
+ENTRYPOINT ["/usr/local/bin/fake-helo"]

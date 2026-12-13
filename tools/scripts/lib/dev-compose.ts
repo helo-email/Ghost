@@ -27,16 +27,21 @@ export function hasMailgunCredentials(): boolean {
   return Boolean(value('MAILGUN_API_KEY') && value('MAILGUN_DOMAIN'));
 }
 
-const MAILGUN_OVERLAYS = new Set(['compose.dev.mailgun.yaml', 'compose.dev.fake-mailgun.yaml']);
+/** Overlays that already choose where bulk email goes */
+const EMAIL_OVERLAYS = new Set([
+  'compose.dev.mailgun.yaml',
+  'compose.dev.fake-mailgun.yaml',
+  'compose.dev.fake-helo.yaml',
+]);
 
 /**
  * The overlays' `-f` arguments in DEV_COMPOSE_FILES, e.g. `-f compose.dev.analytics.yaml`.
  * With Mailgun credentials, Ghost sends all email through Mailgun unless an overlay already
- * configures Mailgun, such as the fake one.
+ * chooses where bulk email goes, such as fake Mailgun or fake Helo.
  */
 export function overlayArgs(): string[] {
   const args = (process.env.DEV_COMPOSE_FILES ?? '').split(/\s+/).filter(Boolean);
-  if (!args.some((arg) => MAILGUN_OVERLAYS.has(basename(arg))) && hasMailgunCredentials()) {
+  if (!args.some((arg) => EMAIL_OVERLAYS.has(basename(arg))) && hasMailgunCredentials()) {
     args.push('-f', 'compose.dev.mailgun.yaml');
   }
   return args;

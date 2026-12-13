@@ -16,6 +16,7 @@ import {
   EGRESS_MONITOR_ENABLED,
 } from '@/helpers/environment/constants';
 import { EmailClient, MailPit } from '@/helpers/services/email/mail-pit';
+import { FAKE_HELO_API_KEY, FakeHeloServer, HeloTestService } from '@/helpers/services/helo';
 import { FakeMailgunServer, MailgunTestService } from '@/helpers/services/mailgun';
 import { FakeStripeServer, StripeTestService, WebhookClient } from '@/helpers/services/stripe';
 import { FakeUpgradeHost } from '@/helpers/services/upgrade';
@@ -119,6 +120,10 @@ export interface GhostInstanceFixture {
   mailgunEnabled?: boolean;
   mailgunServer?: FakeMailgunServer;
   mailgun?: MailgunTestService;
+  // Sends bulk email through a fake Helo API instead of Mailgun
+  heloEnabled?: boolean;
+  heloServer?: FakeHeloServer;
+  helo?: HeloTestService;
   // Forces per-test isolation because Ghost boots against a per-test fake upgrade host.
   upgradeHostEnabled?: boolean;
   upgradeHost?: FakeUpgradeHost;
@@ -371,6 +376,8 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
       stripeServer,
       mailgunEnabled,
       mailgunServer,
+      heloEnabled,
+      heloServer,
       upgradeHostEnabled,
       upgradeHost,
     },
@@ -399,6 +406,15 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
             bulkEmail__mailgun__baseUrl: `http://host.docker.internal:${mailgunServer.port}/v3`,
           }
         : {};
+    const heloConfig =
+      heloEnabled && heloServer
+        ? {
+            bulkEmail__provider: 'helo',
+            bulkEmail__helo__apiKey: FAKE_HELO_API_KEY,
+            bulkEmail__helo__baseUrl: `http://host.docker.internal:${heloServer.port}`,
+            labs__heloEmailProvider: 'true',
+          }
+        : {};
     const upgradeHostConfig =
       upgradeHostEnabled && upgradeHost
         ? {
@@ -410,6 +426,7 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
       ...(config || {}),
       ...stripeConfig,
       ...mailgunConfig,
+      ...heloConfig,
       ...upgradeHostConfig,
     };
     const stripe = stripeServer
@@ -506,6 +523,7 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
   labs: [undefined, { option: true }],
   stripeEnabled: [false, { option: true }],
   mailgunEnabled: [false, { option: true }],
+  heloEnabled: [false, { option: true }],
   upgradeHostEnabled: [false, { option: true }],
 
   stripeServer: async ({ stripeEnabled }, use) => {
@@ -540,6 +558,25 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
     debug('Fake Mailgun server stopped');
   },
 
+  heloServer: async ({ heloEnabled }, use) => {
+    if (!heloEnabled) {
+      await use(undefined);
+      return;
+    }
+
+    const server = new FakeHeloServer();
+    await server.start();
+    // Ghost reaches the fake through the Docker host gateway, but the test reads its
+    // unsubscribe proxy links from the host
+    server.configure({ publicUrl: `http://127.0.0.1:${server.port}` });
+    debug('Fake Helo server started on port', server.port);
+
+    await use(server);
+
+    await server.stop();
+    debug('Fake Helo server stopped');
+  },
+
   upgradeHost: async ({ upgradeHostEnabled }, use) => {
     if (!upgradeHostEnabled) {
       await use(undefined);
@@ -567,6 +604,15 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
 
     const service = new MailgunTestService(mailgunServer);
     await use(service);
+  },
+
+  helo: async ({ heloEnabled, heloServer }, use) => {
+    if (!heloEnabled || !heloServer) {
+      await use(undefined);
+      return;
+    }
+
+    await use(new HeloTestService(heloServer));
   },
 
   fixtureApp: async ({}, use, testInfo) => {

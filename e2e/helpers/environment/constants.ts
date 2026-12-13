@@ -196,7 +196,7 @@ export const EGRESS_MOCK_RESPONSE_HEADER = 'x-ghost-e2e-mocked-external';
  */
 export const EGRESS_ALLOWLIST: readonly string[] = [
   // Local test infrastructure (not real external egress)
-  'host.docker.internal', // host gateway: fake Stripe/Mailgun servers + Caddy gateway
+  'host.docker.internal', // host gateway: fake Stripe/Mailgun/Helo servers + Caddy gateway
   'localhost', // the site/admin under test
   '127.0.0.1', // the site/admin under test
   'mock.test', // e2e billing mock (billing.mock.test) served by the harness

@@ -1,0 +1,40 @@
+services:
+  fake-helo:
+    build:
+      context: ./
+      dockerfile: docker/fake-helo/Dockerfile
+    init: true
+    # Simulated analytics; change at runtime with PATCH http://127.0.0.1:4011/__fake/config
+    environment:
+      FAKE_HELO_OPENED_RATE: '0.6'
+      FAKE_HELO_MAX_OPEN_DELAY_SECONDS: '300'
+      # Readers open the unsubscribe proxy links from the host
+      FAKE_HELO_PUBLIC_URL: http://127.0.0.1:4011
+      # Ghost runs on the host; its site hostname only resolves there
+      FAKE_HELO_FORWARD_HOST: host.docker.internal
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '127.0.0.1:4011:4011'
+    depends_on:
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4011/__fake/config').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+  ghost-dev:
+    environment:
+      bulkEmail__provider: helo
+      bulkEmail__helo__apiKey: fake-helo-api-key
+      bulkEmail__helo__baseUrl: http://fake-helo:4011
+      labs__heloEmailProvider: 'true'
+    depends_on:
+      fake-helo:
+        condition: service_healthy

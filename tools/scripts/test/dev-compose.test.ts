@@ -37,11 +37,12 @@ describe('overlayArgs', () => {
     });
   });
 
-  it('leaves an overlay that already configures Mailgun alone', () => {
+  it('leaves an overlay that already chooses where bulk email goes alone', () => {
     for (const file of [
       'compose.dev.fake-mailgun.yaml',
       'compose.dev.mailgun.yaml',
       './compose.dev.fake-mailgun.yaml',
+      'compose.dev.fake-helo.yaml',
     ]) {
       withEnv({ ...mailgun, DEV_COMPOSE_FILES: `-f ${file}` }, () => {
         assert.deepEqual(overlayArgs(), ['-f', file]);

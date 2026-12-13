@@ -55,6 +55,54 @@ fake Mailgun are healthy. Press `Ctrl+C` to stop Ghost; fake Mailgun keeps
 running with the other Docker services until `pnpm dev:down --all`. Run one
 development variant at a time.
 
+## Send bulk email through a fake Helo
+
+To send newsletters and other bulk email through Ghost's Helo provider without
+a Helo account, run:
+
+```bash
+pnpm dev:fake-helo
+```
+
+This is the same development environment as `pnpm dev:fake-mailgun`, with the
+E2E fake Helo server in place of fake Mailgun. The overlay sets
+`bulkEmail.provider` to `helo` and turns on the `heloEmailProvider` labs flag,
+so Ghost sends bulk email to the fake Helo API. The fake renders each message
+with Helo's `simple` templating and forwards it to
+[Mailpit](http://localhost:8025). Transactional email continues to use Mailpit
+over SMTP.
+
+The fake behaves like a channel whose unsubscribe mode is `delegated`. It
+refuses a marketing message that doesn't have exactly one recipient and one
+`List-Unsubscribe` URL. It also rewrites that header to its own proxy, which
+forwards a one-click unsubscribe to Ghost. Unlike Helo, it accepts an `http`
+unsubscribe URL, since development sites have no TLS. Each recipient gets a
+`delivered` event, and some open the email within five minutes. Change the
+behaviour while it runs. For example, bounce 5% of recipients, or fail 10% of
+the messages in each broadcast so Ghost has failures to reconcile:
+
+```bash
+curl -X PATCH http://127.0.0.1:4011/__fake/config \
+  -H 'Content-Type: application/json' \
+  -d '{"bouncedRate": 0.05, "messageFailureRate": 0.1}'
+```
+
+To make Helo hold an address, run:
+
+```bash
+curl -X POST http://127.0.0.1:4011/__fake/suppressions \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "member@example.com", "reason": "complaint"}'
+```
+
+`GET /__fake/config` lists every setting, and `POST /__fake/reset` clears
+stored messages, events, broadcasts and suppressions. Settings return to the
+`FAKE_HELO_*` values in
+[`compose.dev.fake-helo.yaml`](../../compose.dev.fake-helo.yaml) when the
+container restarts. The fake server listens on `127.0.0.1:4011`, and runs until
+`pnpm dev:down --all`, like fake Mailgun. Run one development variant at a
+time.
+
 ## Test with Mailgun
 
 Use Mailgun when the provider interaction is part of the behaviour you need to
@@ -115,6 +163,19 @@ and `mailgun.addEvent()` records a specific event such as a complaint. See the
 [E2E workspace README](../../e2e/README.md) and the
 [publishing test](../../e2e/tests/admin/posts/publishing.test.ts) for
 the current fixtures and an example.
+
+To send bulk email through the fake Helo service instead, use:
+
+```ts
+test.use({heloEnabled: true});
+```
+
+It records each message as its recipient gets it, with Helo's `simple`
+templating applied and `List-Unsubscribe` pointing at its unsubscribe proxy.
+`helo.getUnsubscribes()` lists the one-click unsubscribes the proxy forwarded
+to Ghost. As with Mailgun, it records only `delivered` events unless
+`helo.configure()` or `helo.addEvent()` asks for more, and `helo.suppress()`
+makes Helo hold an address.
 
 Ghost Core tests should use the existing Mailgun stubs and email test utilities
 instead of provider credentials. Start with the [testing guide](testing.md) to
