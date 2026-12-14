@@ -49,6 +49,12 @@ export type ProviderHarness = {
   close(): Promise<void>;
 };
 
+/**
+ * A provider's API as the fakes in this folder stand in for it: what a harness offers apart from
+ * the provider itself, so a booted Ghost can send through its own provider to the same fake
+ */
+export type FakeProviderApi = Omit<ProviderHarness, 'provider' | 'errorDetailsHoldRequest'>;
+
 export type ProviderHarnessFactory = (options: {
   configured: boolean;
 }) => ProviderHarness | Promise<ProviderHarness>;

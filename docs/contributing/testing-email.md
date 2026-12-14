@@ -198,6 +198,18 @@ to Ghost. As with Mailgun, it records only `delivered` events unless
 `helo.configure()` or `helo.addEvent()` asks for more, and `helo.suppress()`
 makes Helo hold an address.
 
-Ghost Core tests should use the existing Mailgun stubs and email test utilities
-instead of provider credentials. Start with the [testing guide](testing.md) to
-choose the suite closest to the behaviour being changed.
+Ghost Core tests use fakes instead of provider credentials. Start with the
+[testing guide](testing.md) to choose the suite closest to the behaviour being
+changed.
+
+- `ghost/test/utils/email-provider-contract/` holds the provider contract
+  suite and a nock fake of each provider's API, `fakeMailgunApi()` and
+  `fakeHeloApi()`. A provider's unit tests run the contract suite against the
+  provider and its fake.
+- `ghost/test/e2e-api/email-providers/provider-journeys.test.ts` runs Ghost's
+  email journeys once per provider: a newsletter, an automation email and a
+  gift email are sent through the booted Ghost to the fake, and the fake's
+  events are read back into analytics. Add a journey there when a change
+  affects how Ghost sends or reads events through any provider. It runs in
+  CI's Core acceptance tests.
+- Older Core tests stub `MailgunClient` directly. They cover Mailgun only.
