@@ -3,7 +3,7 @@ import { PostEditorPage, PostsPage, SegmentPage } from '@/admin-pages';
 import { createMemberFactory, createSegmentFactory } from '@/data-factory';
 import { expect, test } from '@/helpers/playwright';
 import { usePerTestIsolation } from '@/helpers/playwright/isolation';
-import type { MailgunTestService } from '@/helpers/services/mailgun';
+import type { BulkEmailTestService } from '@/helpers/services/bulk-email';
 
 usePerTestIsolation();
 
@@ -53,12 +53,12 @@ async function seedAudience(page: Page) {
   await page.reload();
 }
 
-async function recipientsOf(mailgun: MailgunTestService | undefined) {
-  if (!mailgun) {
-    throw new Error('Mailgun is not enabled');
+/** The addresses the provider was asked to send to, once it has `count` of them */
+async function recipientsOf(bulkEmail: BulkEmailTestService | undefined, count: number) {
+  if (!bulkEmail) {
+    throw new Error('Bulk email is not enabled');
   }
-  const messages = await mailgun.waitForMessages(1);
-  return messages.flatMap(({ to }) => to).sort();
+  return await bulkEmail.waitForRecipients(count);
 }
 
 async function startDraft(page: Page, title: string) {
@@ -95,7 +95,7 @@ async function readPost(page: Page, postId: string) {
 }
 
 test.describe('Ghost Admin - Publishing to segments', () => {
-  test.use({ mailgunEnabled: true });
+  test.use({ bulkEmailEnabled: true });
 
   test.beforeEach(async ({ page }) => {
     await seedAudience(page);
@@ -151,7 +151,7 @@ test.describe('Ghost Admin - Publishing to segments', () => {
 
   test('emails a segment together with a label to the members of either', async ({
     page,
-    mailgun,
+    bulkEmail,
   }) => {
     test.setTimeout(90000);
     const { editor, postId } = await startDraft(page, `segment-and-label-${Date.now()}`);
@@ -164,7 +164,7 @@ test.describe('Ghost Admin - Publishing to segments', () => {
     await editor.publishFlow.confirm();
     await expect(page).toHaveURL(`/ghost/#/posts/analytics/${postId}`);
 
-    expect(await recipientsOf(mailgun)).toEqual([
+    expect(await recipientsOf(bulkEmail, 3)).toEqual([
       'carl@example.com',
       'paula@example.com',
       'vera@example.com',
@@ -174,7 +174,7 @@ test.describe('Ghost Admin - Publishing to segments', () => {
 
   test('emails a segment together with free members to the members of either', async ({
     page,
-    mailgun,
+    bulkEmail,
   }) => {
     test.setTimeout(90000);
     const { editor, postId } = await startDraft(page, `segment-and-free-${Date.now()}`);
@@ -183,7 +183,7 @@ test.describe('Ghost Admin - Publishing to segments', () => {
     await editor.publishFlow.confirm();
     await expect(page).toHaveURL(`/ghost/#/posts/analytics/${postId}`);
 
-    expect(await recipientsOf(mailgun)).toEqual([
+    expect(await recipientsOf(bulkEmail, 4)).toEqual([
       'carl@example.com',
       'otto@example.com',
       'paula@example.com',
@@ -193,7 +193,7 @@ test.describe('Ghost Admin - Publishing to segments', () => {
 
   test('keeps a segment a pending email names from being deleted until the email is sent', async ({
     page,
-    mailgun,
+    bulkEmail,
   }) => {
     test.setTimeout(150000);
     const title = `segment-in-use-${Date.now()}`;
@@ -225,7 +225,7 @@ test.describe('Ghost Admin - Publishing to segments', () => {
     await editor.publishFlow.selectPublishType('publish+send');
     await editor.publishFlow.chooseSpecificRecipients(['VIPs']);
     await editor.publishFlow.confirm();
-    expect(await recipientsOf(mailgun)).toEqual(['carl@example.com', 'vera@example.com']);
+    expect(await recipientsOf(bulkEmail, 2)).toEqual(['carl@example.com', 'vera@example.com']);
 
     await segmentPage.goto();
     await segmentPage.openDeleteDialog();

@@ -113,8 +113,9 @@ deployments record the commit that was actually deployed.
 ## E2E tests
 
 `e2e-tests.yml` is a reusable workflow that holds the E2E shards, the
-merged Playwright report and the shard timings. The suite has three legs: the
-main shards, the analytics shard and the Better Auth shard.
+merged Playwright report and the shard timings. The suite has four legs: the
+main shards, the analytics shard, the Better Auth shard and the email shards,
+which run the tests that send bulk email once against each email provider.
 
 `ci.yml` calls it with the image that run built. A tag runs every leg and a push
 to a branch runs none. A pull request runs only the legs its changed files call
@@ -125,6 +126,7 @@ for:
 | Main        | The lockfile, `pnpm-workspace.yaml`, `.npmrc`, `Dockerfile.production`, `.dockerignore` or a `vite.config.*` |
 | Analytics   | The Tinybird data files, the tracker script, the Tinybird and stats services, or the analytics Docker setup  |
 | Better Auth | `ghost/core/server/auth/`, the Better Auth wiring or `clients/admin/src/auth/`                               |
+| Email       | The email providers, newsletter sending, email analytics, automations, welcome emails or the publish flow    |
 
 A change to `e2e/` or to `e2e-tests.yml` runs every leg. So does the `e2e-tests`
 label: add it and push, or add it and re-run the workflow. Every pull request

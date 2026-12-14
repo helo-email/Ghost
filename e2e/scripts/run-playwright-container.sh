@@ -65,5 +65,6 @@ docker run --rm --network host --ipc host \
   -e GHOST_E2E_GATEWAY_IMAGE="${GHOST_E2E_GATEWAY_IMAGE:-caddy:2-alpine}" \
   -e GHOST_E2E_ANALYTICS="${GHOST_E2E_ANALYTICS:-true}" \
   -e GHOST_E2E_AUTH_ENGINE="${GHOST_E2E_AUTH_ENGINE:-}" \
+  -e GHOST_E2E_EMAIL_PROVIDER="${GHOST_E2E_EMAIL_PROVIDER:-}" \
   "$PLAYWRIGHT_IMAGE" \
   bash -c "${pnpm_setup} && bash ./scripts/run-playwright-host.sh node_modules/.bin/playwright test ${project_args_string}${selection_args}--retries=${RETRIES}"

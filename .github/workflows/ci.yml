@@ -282,7 +282,7 @@ jobs:
               - '!clients/admin/test-utils/**'
               - '!clients/admin/vitest.acceptance.config.ts'
               - *renovate_only
-            # The three below pick the E2E legs a pull request runs (see
+            # The four below pick the E2E legs a pull request runs (see
             # "Pick E2E legs"). The daily scheduled run covers everything
             # else. Changes to the suite or its workflow run every leg.
             e2e-suite: &e2e_suite
@@ -322,6 +322,20 @@ jobs:
               - 'clients/admin/src/auth/**'
               - '!clients/admin/src/auth/**/*.test.ts'
               - '!clients/admin/src/auth/**/*.test.tsx'
+            # Code that sends bulk email or reads its results: the email leg
+            # runs the sending tests against each provider's fake API.
+            e2e-email:
+              - *e2e_suite
+              - 'ghost/core/server/lib/email-providers/**'
+              - 'ghost/core/server/services/email-provider/**'
+              - 'ghost/core/server/services/email-service/**'
+              - 'ghost/core/server/services/email-analytics/**'
+              - 'ghost/core/server/services/automations/**'
+              - 'ghost/core/server/services/member-welcome-emails/**'
+              - 'ghost/core/server/lib/mailgun/**'
+              - 'docker/fake-helo/**'
+              - 'clients/admin/src/editor/publish/**'
+              - '!**/*.md'
             # The Analytics E2E shards normally pull a prebuilt tb-cli image
             # from GHCR, which is only republished from main. Without this the
             # PR that changes the Dockerfile is the one PR that never exercises
@@ -351,20 +365,22 @@ jobs:
           CHANGED_MAIN: ${{ steps.changed.outputs.e2e-main }}
           CHANGED_ANALYTICS: ${{ steps.changed.outputs.e2e-analytics }}
           CHANGED_BETTER_AUTH: ${{ steps.changed.outputs.e2e-better-auth }}
+          CHANGED_EMAIL: ${{ steps.changed.outputs.e2e-email }}
         run: |
           legs=()
           labelled=false
           if [ "$IS_TAG" = "true" ]; then
-            legs=(main analytics better-auth)
+            legs=(main analytics better-auth email)
           elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             labels=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '[.labels[].name]' 2>/dev/null || echo "$EVENT_LABELS")
             if jq -e 'index("e2e-tests")' <<< "$labels" > /dev/null; then
               labelled=true
-              legs=(main analytics better-auth)
+              legs=(main analytics better-auth email)
             else
               if [ "$CHANGED_MAIN" = "true" ]; then legs+=(main); fi
               if [ "$CHANGED_ANALYTICS" = "true" ]; then legs+=(analytics); fi
               if [ "$CHANGED_BETTER_AUTH" = "true" ]; then legs+=(better-auth); fi
+              if [ "$CHANGED_EMAIL" = "true" ]; then legs+=(email); fi
             fi
           fi
           joined=$(IFS=,; echo "${legs[*]}")

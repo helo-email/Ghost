@@ -13,9 +13,9 @@ on:
         type: string
         required: true
       legs:
-        description: 'Comma-separated legs to run: main, analytics, better-auth'
+        description: 'Comma-separated legs to run: main, analytics, better-auth, email'
         type: string
-        default: 'main,analytics,better-auth'
+        default: 'main,analytics,better-auth,email'
       image-tags:
         description: 'Tags of the ghost-e2e image to test; the first one is used'
         type: string
@@ -64,6 +64,9 @@ jobs:
       # The Better Auth leg runs the staff auth flows under auth:engine=better-auth,
       # until the legacy engine goes (docs/plans/better-auth-migration.md §7), and
       # the apps that open, which need it for their tokens.
+      # The email leg runs the tests that send bulk email (`bulkEmailEnabled`)
+      # once against each provider's fake API. Every provider has to work, so
+      # both run whenever either might break.
       - name: Build the shard matrix
         id: matrix
         env:
@@ -81,13 +84,18 @@ jobs:
             tests/admin/apps/app-stops.test.ts
             tests/admin/apps/install-lifecycle.test.ts
             tests/admin/apps/manifest-updates.test.ts
+          EMAIL_PROVIDER_TEST_FILES: >-
+            tests/admin/posts/publishing.test.ts
+            tests/admin/posts/publishing-to-segments.test.ts
+            tests/admin/automations/automations.test.ts
         run: |
-          jq -nc --arg legs "$LEGS" --arg betterAuthTestFiles "$BETTER_AUTH_TEST_FILES" '
+          jq -nc --arg legs "$LEGS" --arg betterAuthTestFiles "$BETTER_AUTH_TEST_FILES" --arg emailTestFiles "$EMAIL_PROVIDER_TEST_FILES" '
             ($legs | split(",") | map(gsub("\\s"; ""))) as $wanted
             | [
                 (range(1; 11) | {leg: "main", projectName: "Main", projects: "main", analytics: "false", shardIndex: ., shardTotal: 10}),
                 {leg: "analytics", projectName: "Analytics", projects: "analytics", analytics: "true", shardIndex: 1, shardTotal: 1},
-                {leg: "better-auth", projectName: "Better Auth", projects: "main", analytics: "false", authEngine: "better-auth", testFiles: $betterAuthTestFiles, shardIndex: 1, shardTotal: 1}
+                {leg: "better-auth", projectName: "Better Auth", projects: "main", analytics: "false", authEngine: "better-auth", testFiles: $betterAuthTestFiles, shardIndex: 1, shardTotal: 1},
+                (["mailgun", "Mailgun"], ["helo", "Helo"] | {leg: "email", projectName: "Email \(.[1])", projects: "main", analytics: "false", emailProvider: .[0], testFiles: $emailTestFiles, shardIndex: 1, shardTotal: 1})
               ]
             | map(select(.leg as $leg | $wanted | index($leg)))
           ' | sed 's/^/json=/' >> "$GITHUB_OUTPUT"
@@ -236,6 +244,7 @@ jobs:
           E2E_RETRIES: ${{ inputs.retries }}
           E2E_TEST_FILES: ${{ matrix.testFiles }}
           GHOST_E2E_AUTH_ENGINE: ${{ matrix.authEngine }}
+          GHOST_E2E_EMAIL_PROVIDER: ${{ matrix.emailProvider }}
         run: bash ./e2e/scripts/run-playwright-container.sh
 
       - name: Dump E2E docker logs

@@ -11,6 +11,12 @@ import {
   test as base,
 } from '@playwright/test';
 import {
+  type BulkEmailTestService,
+  bulkEmailProviderFromEnv,
+  heloBulkEmail,
+  mailgunBulkEmail,
+} from '@/helpers/services/bulk-email';
+import {
   EGRESS_ENFORCE,
   EGRESS_MOCK_RESPONSE_HEADER,
   EGRESS_MONITOR_ENABLED,
@@ -117,6 +123,10 @@ export interface GhostInstanceFixture {
   stripeEnabled?: boolean;
   stripeServer?: FakeStripeServer;
   stripe?: StripeTestService;
+  // Sends bulk email through a fake provider: Mailgun, or Helo when GHOST_E2E_EMAIL_PROVIDER is
+  // `helo`. For tests whose subject is sending, not one provider
+  bulkEmailEnabled?: boolean;
+  bulkEmail?: BulkEmailTestService;
   mailgunEnabled?: boolean;
   mailgunServer?: FakeMailgunServer;
   mailgun?: MailgunTestService;
@@ -374,9 +384,7 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
       labs,
       stripeEnabled,
       stripeServer,
-      mailgunEnabled,
       mailgunServer,
-      heloEnabled,
       heloServer,
       upgradeHostEnabled,
       upgradeHost,
@@ -398,23 +406,21 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
             STRIPE_API_PROTOCOL: 'http',
           }
         : {};
-    const mailgunConfig =
-      mailgunEnabled && mailgunServer
-        ? {
-            bulkEmail__mailgun__apiKey: 'fake-mailgun-api-key',
-            bulkEmail__mailgun__domain: 'fake.mailgun.test',
-            bulkEmail__mailgun__baseUrl: `http://host.docker.internal:${mailgunServer.port}/v3`,
-          }
-        : {};
-    const heloConfig =
-      heloEnabled && heloServer
-        ? {
-            bulkEmail__provider: 'helo',
-            bulkEmail__helo__apiKey: FAKE_HELO_API_KEY,
-            bulkEmail__helo__baseUrl: `http://host.docker.internal:${heloServer.port}`,
-            labs__heloEmailProvider: 'true',
-          }
-        : {};
+    const mailgunConfig = mailgunServer
+      ? {
+          bulkEmail__mailgun__apiKey: 'fake-mailgun-api-key',
+          bulkEmail__mailgun__domain: 'fake.mailgun.test',
+          bulkEmail__mailgun__baseUrl: `http://host.docker.internal:${mailgunServer.port}/v3`,
+        }
+      : {};
+    const heloConfig = heloServer
+      ? {
+          bulkEmail__provider: 'helo',
+          bulkEmail__helo__apiKey: FAKE_HELO_API_KEY,
+          bulkEmail__helo__baseUrl: `http://host.docker.internal:${heloServer.port}`,
+          labs__heloEmailProvider: 'true',
+        }
+      : {};
     const upgradeHostConfig =
       upgradeHostEnabled && upgradeHost
         ? {
@@ -522,6 +528,7 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
   isolation: [undefined, { option: true }],
   labs: [undefined, { option: true }],
   stripeEnabled: [false, { option: true }],
+  bulkEmailEnabled: [false, { option: true }],
   mailgunEnabled: [false, { option: true }],
   heloEnabled: [false, { option: true }],
   upgradeHostEnabled: [false, { option: true }],
@@ -542,8 +549,8 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
     debug('Fake Stripe server stopped');
   },
 
-  mailgunServer: async ({ mailgunEnabled }, use) => {
-    if (!mailgunEnabled) {
+  mailgunServer: async ({ mailgunEnabled, bulkEmailEnabled }, use) => {
+    if (!mailgunEnabled && !(bulkEmailEnabled && bulkEmailProviderFromEnv() === 'mailgun')) {
       await use(undefined);
       return;
     }
@@ -558,8 +565,8 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
     debug('Fake Mailgun server stopped');
   },
 
-  heloServer: async ({ heloEnabled }, use) => {
-    if (!heloEnabled) {
+  heloServer: async ({ heloEnabled, bulkEmailEnabled }, use) => {
+    if (!heloEnabled && !(bulkEmailEnabled && bulkEmailProviderFromEnv() === 'helo')) {
       await use(undefined);
       return;
     }
@@ -596,8 +603,8 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
     }
   },
 
-  mailgun: async ({ mailgunEnabled, mailgunServer }, use) => {
-    if (!mailgunEnabled || !mailgunServer) {
+  mailgun: async ({ mailgunServer }, use) => {
+    if (!mailgunServer) {
       await use(undefined);
       return;
     }
@@ -606,13 +613,27 @@ export const test = base.extend<GhostInstanceFixture & InternalFixtures, WorkerF
     await use(service);
   },
 
-  helo: async ({ heloEnabled, heloServer }, use) => {
-    if (!heloEnabled || !heloServer) {
+  helo: async ({ heloServer }, use) => {
+    if (!heloServer) {
       await use(undefined);
       return;
     }
 
     await use(new HeloTestService(heloServer));
+  },
+
+  bulkEmail: async ({ bulkEmailEnabled, mailgun, helo }, use) => {
+    if (!bulkEmailEnabled) {
+      await use(undefined);
+      return;
+    }
+    const provider = bulkEmailProviderFromEnv();
+    const service =
+      provider === 'helo' ? helo && heloBulkEmail(helo) : mailgun && mailgunBulkEmail(mailgun);
+    if (!service) {
+      throw new Error(`The fake ${provider} server did not start`);
+    }
+    await use(service);
   },
 
   fixtureApp: async ({}, use, testInfo) => {

@@ -148,8 +148,29 @@ is not under test.
 
 ## Automated tests
 
-Automated tests must not call the real Mailgun API. Browser E2E tests can enable
-the suite's fake Mailgun service:
+Automated tests must not call the real Mailgun or Helo API. Ghost has to send
+correctly through every provider, so a browser E2E test whose subject is
+sending, not one provider, enables bulk email without naming a provider:
+
+```ts
+test.use({bulkEmailEnabled: true});
+```
+
+That starts the fake Mailgun service, or the fake Helo service when
+`GHOST_E2E_EMAIL_PROVIDER=helo`. The `bulkEmail` fixture lists the addresses
+the provider was asked to send to, whichever it is, and both fakes forward
+messages to Mailpit, so `emailClient` works for either. CI's email leg runs
+these tests once against each provider. A test that sets `bulkEmailEnabled`
+must be in that leg's `EMAIL_PROVIDER_TEST_FILES` list in
+`.github/workflows/e2e-tests.yml`;
+[a fixtures test](../../e2e/tests/fake-services/bulk-email-leg.test.ts) fails
+when the two differ. To run them against Helo locally:
+
+```bash
+GHOST_E2E_EMAIL_PROVIDER=helo pnpm --filter @tryghost/e2e test tests/admin/posts/publishing.test.ts
+```
+
+A test of one provider's own behaviour enables that provider's fake directly:
 
 ```ts
 test.use({mailgunEnabled: true});
@@ -164,7 +185,7 @@ and `mailgun.addEvent()` records a specific event such as a complaint. See the
 [publishing test](../../e2e/tests/admin/posts/publishing.test.ts) for
 the current fixtures and an example.
 
-To send bulk email through the fake Helo service instead, use:
+To test the fake Helo service directly, use:
 
 ```ts
 test.use({heloEnabled: true});

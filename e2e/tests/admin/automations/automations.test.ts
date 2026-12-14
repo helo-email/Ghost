@@ -29,7 +29,7 @@ async function expectAutomationEmail(emailAddress: string, subject: string, body
 
 test.describe('Ghost Admin - Automations', () => {
   test.describe.configure({ timeout: 90000 });
-  test.use({ labs: { automations: true }, mailgunEnabled: true });
+  test.use({ labs: { automations: true }, bulkEmailEnabled: true });
 
   test('free member signup sends the published automation email', async ({
     page,
