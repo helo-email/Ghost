@@ -46,6 +46,9 @@ const MAXIMUM_IDEMPOTENCY_KEY_LENGTH = 36;
  */
 const CHANNEL_CHECK_MS = 5 * 60 * 1000;
 
+/** The problem code Helo answers a marketing message with when its List-Unsubscribe isn't valid */
+const UNSUBSCRIBE_HEADER_INVALID = 'unsubscribe_header_invalid';
+
 /** Asks out-of-office and other auto-responders not to reply, as Ghost's Mailgun sends do */
 const AUTO_REPLY_HEADERS: Readonly<Record<string, string>> = {
   'Auto-Submitted': 'auto-generated',
@@ -157,34 +160,38 @@ export function createHeloSender({
       await checkChannel(heloConfig);
 
       const templateData = createTemplateData(email.replacementDefinitions);
-      const accepted = await api.sendBroadcast(
-        {
-          from,
-          replyTo,
-          template: toSimpleTemplate(email, email.replacementDefinitions),
-          messages: email.recipients.map((recipient, index) => ({
-            to: [{ email: recipient.email }],
-            data: templateData(recipient.replacements),
-            // Helo swaps in its own proxy URL, forwards a one-click unsubscribe to this one, and
-            // adds List-Unsubscribe-Post
-            headers: { 'List-Unsubscribe': `<${listUnsubscribeUrls[index]}>` },
-          })),
-          headers: AUTO_REPLY_HEADERS,
-          // Metadata is encrypted in the message, where tags are written in plain text
-          metadata: {
-            ...(email.emailId ? { ghost_email_id: email.emailId } : {}),
-            ...(sendOptions.batchId ? { ghost_batch_id: sendOptions.batchId } : {}),
+      const accepted = await api
+        .sendBroadcast(
+          {
+            from,
+            replyTo,
+            template: toSimpleTemplate(email, email.replacementDefinitions),
+            messages: email.recipients.map((recipient, index) => ({
+              to: [{ email: recipient.email }],
+              data: templateData(recipient.replacements),
+              // Helo swaps in its own proxy URL, forwards a one-click unsubscribe to this one, and
+              // adds List-Unsubscribe-Post
+              headers: { 'List-Unsubscribe': `<${listUnsubscribeUrls[index]}>` },
+            })),
+            headers: AUTO_REPLY_HEADERS,
+            // Metadata is encrypted in the message, where tags are written in plain text
+            metadata: {
+              ...(email.emailId ? { ghost_email_id: email.emailId } : {}),
+              ...(sendOptions.batchId ? { ghost_batch_id: sendOptions.batchId } : {}),
+            },
+            tags: heloTags([
+              HELO_STREAM_TAGS.newsletters,
+              email.emailId ? `ghost-email-${email.emailId}` : null,
+              heloConfig.tag,
+            ]),
+            tracking: { opens: sendOptions.openTrackingEnabled, links: false },
           },
-          tags: heloTags([
-            HELO_STREAM_TAGS.newsletters,
-            email.emailId ? `ghost-email-${email.emailId}` : null,
-            heloConfig.tag,
-          ]),
-          tracking: { opens: sendOptions.openTrackingEnabled, links: false },
-        },
-        // A test email has no batch, and is never retried, so it gets the SDK's random key
-        { idempotencyKey: sendOptions.batchId },
-      );
+          // A test email has no batch, and is never retried, so it gets the SDK's random key
+          { idempotencyKey: sendOptions.batchId },
+        )
+        .catch((err: unknown) => {
+          throw explainUnsubscribeRefusal(err, listUnsubscribeUrls);
+        });
 
       return { messageId: null, providerBatchId: accepted.id };
     },
@@ -230,7 +237,10 @@ export function createHeloSender({
           return { status: 'accepted', messageId: accepted.id };
         } catch (err) {
           // Each recipient reports its own failure, so a retry leaves out those already reached
-          return { status: 'failed', error: heloProviderError(err) };
+          return {
+            status: 'failed',
+            error: explainUnsubscribeRefusal(heloProviderError(err), [listUnsubscribeUrls[index]]),
+          };
         }
       };
 
@@ -294,6 +304,32 @@ function assertGhostUnsubscribes(unsubscribeMode: string | null) {
     statusCode: null,
     providerCode: null,
     help: HELO_HELP_URL,
+  });
+}
+
+/**
+ * Helo refuses a marketing message unless its List-Unsubscribe is one https URL. Ghost builds that
+ * URL from the site's URL, so a site on http can't send marketing mail through Helo: say so, where
+ * Helo's own message names only the header
+ */
+function explainUnsubscribeRefusal<T>(err: T, urls: ReadonlyArray<string>): T | EmailProviderError {
+  if (!(err instanceof EmailProviderError) || err.providerCode !== UNSUBSCRIBE_HEADER_INVALID) {
+    return err;
+  }
+  const insecure = urls.find((url) => !url.startsWith('https://'));
+  if (!insecure) {
+    return err;
+  }
+  return new EmailProviderError({
+    provider: 'helo',
+    failure: 'permanent',
+    message: `Helo only sends marketing email whose unsubscribe link uses https, and this site's URL is ${new URL(insecure).origin}. Set Ghost's url to an https address`,
+    statusCode: err.statusCode ?? null,
+    providerCode: err.providerCode,
+    context: err.context ?? undefined,
+    help: HELO_HELP_URL,
+    errorDetails: err.errorDetails ?? undefined,
+    err,
   });
 }
 

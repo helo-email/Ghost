@@ -261,14 +261,17 @@ export function fakeHeloApi({
     return [200, { status: 'accepted', messageId: delivery.messageId }];
   });
 
-  /** What Helo requires of each marketing message */
+  /**
+   * What Helo requires of each marketing message. A channel whose sender manages unsubscribes,
+   * `delegated` or `external`, needs one https List-Unsubscribe URL
+   */
   function checkMarketingMessage(to: MailAddress[], headers: Record<string, string>): Reply | null {
-    const listUnsubscribe = headers['List-Unsubscribe'] ?? '';
-    if (
-      to.length !== 1 ||
-      (unsubscribeMode === 'delegated' && !unsubscribeUrl.test(listUnsubscribe))
-    ) {
+    if (to.length !== 1) {
       return problem(422, 'validation_failed');
+    }
+    const senderUnsubscribes = unsubscribeMode === 'delegated' || unsubscribeMode === 'external';
+    if (senderUnsubscribes && !unsubscribeUrl.test(headers['List-Unsubscribe'] ?? '')) {
+      return problem(422, 'unsubscribe_header_invalid');
     }
     return null;
   }

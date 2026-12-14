@@ -6,6 +6,7 @@ import sinon from 'sinon';
 import { EmailProviderError } from '../../../../../../core/server/lib/email-providers/errors';
 import { heloTags } from '../../../../../../core/server/lib/email-providers/helo/helo-api';
 import { toSimpleTemplate } from '../../../../../../core/server/lib/email-providers/helo/helo-template';
+import { LIST_UNSUBSCRIBE_REPLACEMENT_ID } from '../../../../../../core/server/lib/email-providers/sending';
 import { runEmailProviderContractTests } from '../../../../../utils/email-provider-contract';
 import {
   ADA,
@@ -109,6 +110,23 @@ describe('Helo sender', function () {
       assert.deepEqual(deliveries(), []);
     });
 
+    it("names the site's http URL when Helo refuses its unsubscribe link", async function () {
+      const { provider: sender, deliveries } = setup();
+
+      const error = await rejection(
+        sender.sendBatch(withHttpUnsubscribe(batchEmail([ADA, GRACE])), SEND_OPTIONS),
+      );
+
+      assert.equal(error.failure, 'permanent');
+      assert.equal(error.providerCode, 'unsubscribe_header_invalid');
+      assert.equal(error.statusCode, 422);
+      assert.equal(
+        error.message,
+        "Helo only sends marketing email whose unsubscribe link uses https, and this site's URL is http://site.example.com. Set Ghost's url to an https address",
+      );
+      assert.deepEqual(deliveries(), []);
+    });
+
     it('takes 10,000 recipients at a time, or bulkEmail.batchSize', async function () {
       assert.equal(setup().provider.getMaximumRecipients(), 10_000);
       await harness?.close();
@@ -179,6 +197,19 @@ describe('Helo sender', function () {
         [ADA.email],
       );
       assert.deepEqual(loggedErrors(), []);
+    });
+
+    it("names the site's http URL when Helo refuses a recipient's unsubscribe link", async function () {
+      const { provider: sender, deliveries } = setup();
+
+      const results = await sender.sendMessages(withHttpUnsubscribe(messageBatch([ADA])));
+
+      const result = results.get(`step-${ADA.uuid}`);
+      assert.equal(result?.status, 'failed');
+      assert.equal(result.error.failure, 'permanent');
+      assert.equal(result.error.providerCode, 'unsubscribe_header_invalid');
+      assert.match(result.error.message, /this site's URL is http:\/\/site\.example\.com\./);
+      assert.deepEqual(deliveries(), []);
     });
 
     it('refuses a channel in helo unsubscribe mode before sending anything', async function () {
@@ -323,6 +354,25 @@ describe('Helo sender', function () {
     });
   });
 });
+
+/** The batch as a site on http would send it */
+function withHttpUnsubscribe<
+  T extends {
+    recipients: ReadonlyArray<{ replacements: ReadonlyArray<{ id: string; value: string }> }>;
+  },
+>(email: T): T {
+  return {
+    ...email,
+    recipients: email.recipients.map((recipient) => ({
+      ...recipient,
+      replacements: recipient.replacements.map((replacement) =>
+        replacement.id === LIST_UNSUBSCRIBE_REPLACEMENT_ID
+          ? { ...replacement, value: replacement.value.replace(/^https:/, 'http:') }
+          : replacement,
+      ),
+    })),
+  };
+}
 
 function readFixture(name: string): unknown {
   return JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8'));
