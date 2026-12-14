@@ -26,6 +26,12 @@ export type Config = {
     id?: string;
   };
   emailAnalytics?: boolean;
+  // Whether config, not settings, configures Mailgun
+  mailgunIsConfigured?: boolean;
+  // The provider Ghost sends newsletters with, and whether it can send. Missing on servers
+  // older than provider choice
+  bulkEmailProvider?: string;
+  bulkEmailIsConfigured?: boolean;
   // Cards whose web/email visibility the server supports. Missing on servers
   // older than the media card visibility release.
   cardVisibility?: string[];

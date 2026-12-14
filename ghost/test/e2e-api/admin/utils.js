@@ -51,6 +51,8 @@ const expectedProperties = {
     'emailAnalytics',
     'klipy',
     'mailgunIsConfigured',
+    'bulkEmailProvider',
+    'bulkEmailIsConfigured',
     'signupForm',
   ],
 

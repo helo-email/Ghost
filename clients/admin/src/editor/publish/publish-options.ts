@@ -62,6 +62,7 @@ export type DefaultEmailRecipients = 'disabled' | 'visibility' | 'filter';
 export interface PublishSiteInput {
   /** False when members signup access is `none`. */
   membersEnabled: boolean;
+  /** Whether Ghost can send newsletters, with whichever provider it uses, not only Mailgun */
   mailgunConfigured: boolean;
   editorDefaultEmailRecipients: DefaultEmailRecipients;
   editorDefaultEmailRecipientsFilter: string | null;

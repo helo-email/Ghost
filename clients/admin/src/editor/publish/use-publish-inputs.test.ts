@@ -89,8 +89,28 @@ describe('assemblePublishInputs', () => {
   });
 
   it.each([
+    [
+      'Helo configured by config, without Mailgun',
+      { bulkEmailProvider: 'helo', bulkEmailIsConfigured: true, mailgunIsConfigured: false },
+      true,
+    ],
+    [
+      'Helo not configured, with Mailgun in config',
+      { bulkEmailProvider: 'helo', bulkEmailIsConfigured: false, mailgunIsConfigured: true },
+      false,
+    ],
+    ['an older Core with Mailgun in config', { mailgunIsConfigured: true }, true],
+    ['an older Core without Mailgun', { mailgunIsConfigured: false }, false],
+  ])('offers email for %s as the server reports it', (_name, config, configured) => {
+    expect(assemblePublishInputs(boundary({ configData: { config } })).site.mailgunConfigured).toBe(
+      configured,
+    );
+  });
+
+  it.each([
     ['settings', { settingsData: { settings: 'invalid' } }],
     ['config', { configData: { config: { mailgunIsConfigured: 'yes' } } }],
+    ['bulk email config', { configData: { config: { bulkEmailIsConfigured: 'yes' } } }],
     ['newsletters', { newslettersData: { newsletters: [{ slug: 'missing-fields' }] } }],
     ['current user', { currentUser: { roles: 'Administrator' } }],
     ['member count', { memberCount: '12' }],

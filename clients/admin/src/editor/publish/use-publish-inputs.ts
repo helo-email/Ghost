@@ -11,6 +11,7 @@ import { useEditorSettings, useSiteTimezone } from '@/editor/use-editor-settings
 import { SESSION_EXPIRED_RETRY_MESSAGE } from './completion-message';
 import { reportPublishFailure } from './report-publish-failure';
 import type { PublishSiteInput, PublishUserInput } from './publish-options';
+import { isBulkEmailConfigured } from '@/editor/bulk-email-configured';
 
 // Core's `all_blocked_email_domains` is array-valued, so a scalar-only union rejects a real response.
 const settingValueSchema = z.union([
@@ -41,7 +42,11 @@ const newsletterSchema = z
 const publishInputsBoundarySchema = z.object({
   settingsData: z.looseObject({ settings: z.array(settingSchema) }),
   configData: z.looseObject({
-    config: z.looseObject({ mailgunIsConfigured: z.boolean().optional() }),
+    config: z.looseObject({
+      mailgunIsConfigured: z.boolean().optional(),
+      bulkEmailProvider: z.string().optional(),
+      bulkEmailIsConfigured: z.boolean().optional(),
+    }),
   }),
   newslettersData: z.looseObject({ newsletters: z.array(newsletterSchema) }),
   currentUser: z.looseObject({
@@ -100,8 +105,8 @@ export function assemblePublishInputs(boundaryData: {
   }
   const roles = new Set(currentUser.roles.map((role) => role.name));
 
-  // Both sources count: self-hosters configure Mailgun in settings, hosts inject it via config.
-  const configuredInSettings = Boolean(
+  // Self-hosters configure Mailgun in settings, hosts inject a provider via config.
+  const mailgunInSettings = Boolean(
     stringSetting(settings, 'mailgun_api_key') &&
     stringSetting(settings, 'mailgun_domain') &&
     stringSetting(settings, 'mailgun_base_url'),
@@ -110,7 +115,7 @@ export function assemblePublishInputs(boundaryData: {
   return {
     site: {
       membersEnabled: stringSetting(settings, 'members_signup_access') !== 'none',
-      mailgunConfigured: configuredInSettings || configData.config.mailgunIsConfigured === true,
+      mailgunConfigured: isBulkEmailConfigured(configData.config, { mailgunInSettings }),
       editorDefaultEmailRecipients: defaultRecipients.data,
       editorDefaultEmailRecipientsFilter: stringSetting(
         settings,

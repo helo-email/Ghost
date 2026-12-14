@@ -6,6 +6,8 @@ Object {
     "auth": Object {
       "engine": StringMatching /\\^\\(legacy\\|better-auth\\)\\$/,
     },
+    "bulkEmailIsConfigured": false,
+    "bulkEmailProvider": "mailgun",
     "cardVisibility": Array [
       "audio",
       "bookmark",

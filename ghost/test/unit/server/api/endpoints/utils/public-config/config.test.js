@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const configUtils = require('../../../../../../utils/config-utils');
 const settingsCache = require('../../../../../../../core/shared/settings-cache');
 const getConfigProperties = require('../../../../../../../core/server/api/endpoints/utils/public-config/config');
+const emailProvider = require('../../../../../../../core/server/services/email-provider').default;
 const sinon = require('sinon');
 
 // List of allowed keys to be returned by the public-config response builder
@@ -19,6 +20,8 @@ const allowedKeys = [
   'enableDeveloperExperiments',
   'stripeDirect',
   'mailgunIsConfigured',
+  'bulkEmailProvider',
+  'bulkEmailIsConfigured',
   'emailAnalytics',
   'hostSettings',
   'klipy',
@@ -31,11 +34,15 @@ const allowedKeys = [
 
 describe('Public-config response builders', function () {
   describe('Config Properties', function () {
+    let bulkEmailProvider;
+
     beforeEach(async function () {
       sinon
         .stub(settingsCache, 'get')
         .withArgs('site_uuid')
         .returns('931ade9e-a4f1-4217-8625-34bd34250c16');
+      bulkEmailProvider = { name: 'mailgun', isConfigured: () => false };
+      sinon.stub(emailProvider, 'service').get(() => bulkEmailProvider);
     });
     afterEach(async function () {
       await configUtils.restore();
@@ -114,6 +121,24 @@ describe('Public-config response builders', function () {
       const configProperties = getConfigProperties();
 
       assert.equal(configProperties.mailgunIsConfigured, true);
+    });
+
+    it('reports the provider Ghost sends newsletters with and whether it can send', function () {
+      bulkEmailProvider = { name: 'helo', isConfigured: () => true };
+
+      const configProperties = getConfigProperties();
+
+      assert.equal(configProperties.bulkEmailProvider, 'helo');
+      assert.equal(configProperties.bulkEmailIsConfigured, true);
+      // Only config's Mailgun section sets the older flag
+      assert.equal(configProperties.mailgunIsConfigured, false);
+    });
+
+    it('reports an unconfigured provider', function () {
+      const configProperties = getConfigProperties();
+
+      assert.equal(configProperties.bulkEmailProvider, 'mailgun');
+      assert.equal(configProperties.bulkEmailIsConfigured, false);
     });
 
     it('should return false for mailgunIsConfigured when mailgun is not configured', function () {

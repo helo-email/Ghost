@@ -70,14 +70,10 @@ function enabled(helo: HeloTestService | undefined): HeloTestService {
 }
 
 test.describe('Ghost Admin - Publishing through Helo', () => {
-  // Admin offers email only while `mailgunIsConfigured`, until public config
-  // gains a provider-neutral flag (plan 4.2), so Mailgun is configured too, as
-  // on a site moving to Helo. Helo is the provider that sends.
-  test.use({ heloEnabled: true, mailgunEnabled: true });
+  test.use({ heloEnabled: true });
 
   test('publish and send delivers a personal email to each member, unsubscribes in one click and counts the opens', async ({
     helo: heloFixture,
-    mailgun,
     page,
   }) => {
     const helo = enabled(heloFixture);
@@ -127,7 +123,6 @@ test.describe('Ghost Admin - Publishing through Helo', () => {
 
     const messages = await helo.waitForMessages(2);
     expect(messages).toHaveLength(2);
-    expect(mailgun?.getMessageCount()).toBe(0);
     expect(messages.map((message) => message.to).sort()).toEqual(
       members.map((member) => member.email).sort(),
     );

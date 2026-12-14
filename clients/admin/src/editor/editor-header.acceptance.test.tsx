@@ -323,6 +323,49 @@ describe('Editor header actions', () => {
     await expect(editorScreen.root()).toHaveCount(0);
   });
 
+  /** A server that sends newsletters through Helo, configured or not, as it reports in config */
+  function heloServer(configured: boolean, settings: Record<string, string> = {}) {
+    const config = configResponse();
+    return {
+      boot: {
+        browseSettings: { response: settingsResponse({ settings }) },
+        browseConfig: {
+          response: {
+            config: {
+              ...config.config,
+              mailgunIsConfigured: false,
+              bulkEmailProvider: 'helo',
+              bulkEmailIsConfigured: configured,
+            },
+          },
+        },
+      },
+    };
+  }
+
+  it('offers email when the server sends through a configured provider other than Mailgun', async () => {
+    publishChrome({ newsletters: 1 });
+    fakeSavablePost();
+    await renderAdminApp(`/editor/post/${POST_ID}`, heloServer(true));
+
+    await expect.element(editorScreen.publishButton()).toBeEnabled();
+    await editorScreen.publishButton().click();
+    await expect
+      .element(publishScreen.setting('publish-type'))
+      .toMatchTextContent('Publish and email');
+  });
+
+  it("offers no email when the server's provider can't send, whatever Mailgun settings say", async () => {
+    publishChrome({ newsletters: 1 });
+    fakeSavablePost();
+    await renderAdminApp(`/editor/post/${POST_ID}`, heloServer(false, MAILGUN_SETTINGS));
+
+    await expect.element(editorScreen.publishButton()).toBeEnabled();
+    await editorScreen.publishButton().click();
+    await publishScreen.setting('publish-type').click();
+    await expect.element(page.getByRole('radio', { name: 'Publish and email' })).toBeDisabled();
+  });
+
   it('schedules a draft for the time the flow chose', async () => {
     publishChrome();
     const saveApi = fakeSavablePost();

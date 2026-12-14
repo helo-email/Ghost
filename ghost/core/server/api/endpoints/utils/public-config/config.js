@@ -5,6 +5,7 @@ const labs = require('../../../../../shared/labs');
 const databaseInfo = require('../../../../data/db/info');
 const ghostVersion = require('@tryghost/version');
 const lexicalLib = require('../../../../lib/lexical');
+const emailProvider = require('../../../../services/email-provider').default;
 
 const tinybirdStatsPayloadProperties = ['endpoint', 'endpointBrowser', 'version', 'datasource'];
 
@@ -50,6 +51,9 @@ const getTinybirdStatsPayload = (statsConfig, siteUuid) => {
 };
 
 module.exports = function getConfigProperties() {
+  // The provider Ghost sends newsletters with now, and whether it has what it needs to send,
+  // from config or settings
+  const bulkEmailProvider = emailProvider.service;
   const configProperties = {
     version: process.env.GHOST_BUILD_VERSION || ghostVersion.original,
     environment: config.get('env'),
@@ -60,7 +64,11 @@ module.exports = function getConfigProperties() {
     clientExtensions: config.get('clientExtensions') || {},
     enableDeveloperExperiments: config.get('enableDeveloperExperiments') || false,
     stripeDirect: config.get('stripeDirect'),
+    // Whether config, not settings, configures Mailgun. Kept for Admin builds older than
+    // `bulkEmailIsConfigured`
     mailgunIsConfigured: !!(config.get('bulkEmail') && config.get('bulkEmail').mailgun),
+    bulkEmailProvider: bulkEmailProvider.name,
+    bulkEmailIsConfigured: bulkEmailProvider.isConfigured(),
     emailAnalytics: config.get('emailAnalytics:enabled'),
     hostSettings: sanitizeHostSettings(config.get('hostSettings')),
     klipy: config.get('klipy'),

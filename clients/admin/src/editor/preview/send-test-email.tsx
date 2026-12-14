@@ -26,6 +26,7 @@ import { ReauthDialog } from '@/editor/session/reauth-dialog';
 import { useEditorSettings } from '@/editor/use-editor-settings';
 
 import { emailPreviewAudience, type PreviewAudience } from './preview-url';
+import { isBulkEmailConfigured } from '@/editor/bulk-email-configured';
 
 const SESSION_EXPIRED = 'Your session expired. Send again to sign in.';
 
@@ -61,9 +62,9 @@ export function SendTestEmail({
     settingsData?.settings ?? [],
     ['mailgun_api_key', 'mailgun_domain', 'mailgun_base_url'],
   );
-  const mailgunIsConfigured =
-    Boolean(configData?.config.mailgunIsConfigured) ||
-    Boolean(mailgunApiKey && mailgunDomain && mailgunBaseUrl);
+  const mailgunIsConfigured = isBulkEmailConfigured(configData?.config ?? {}, {
+    mailgunInSettings: Boolean(mailgunApiKey && mailgunDomain && mailgunBaseUrl),
+  });
   // Until both have loaded, an unconfigured Mailgun can't be told from one not read yet.
   const mailgunStatusKnown = configData !== undefined && settingsData !== undefined;
 
