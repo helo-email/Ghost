@@ -104,6 +104,8 @@ export function createHeloHarness({
   let channelReads = 0;
   let sendFailure: { failure: EmailProviderFailure; after: number } | null = null;
 
+  // A request no interceptor below matches fails instead of reaching Helo
+  nock.disableNetConnect();
   const scope = nock(HELO_API).persist();
 
   scope
@@ -225,6 +227,7 @@ export function createHeloHarness({
     },
     close: async () => {
       nock.cleanAll();
+      nock.enableNetConnect();
     },
   };
 }
