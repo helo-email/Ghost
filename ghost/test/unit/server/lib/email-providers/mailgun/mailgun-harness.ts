@@ -45,6 +45,9 @@ export function createMailgunHarness({ configured }: { configured: boolean }): P
   let failNextSuppression = false;
   let minted = 0;
 
+  // A request no interceptor below matches fails instead of reaching Mailgun
+  nock.disableNetConnect();
+
   nock(API)
     .persist()
     .post(/^\/v3\/[^/]+\/messages$/)
@@ -132,6 +135,7 @@ export function createMailgunHarness({ configured }: { configured: boolean }): P
     },
     close: async () => {
       nock.cleanAll();
+      nock.enableNetConnect();
     },
   };
 }
